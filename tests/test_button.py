@@ -43,7 +43,7 @@ def test_build_run_button(monkeypatch, mock_komodo_api):
     [btn] = button.create_build_buttons(
         coordinator, mock_komodo_api, "entry", coordinator.data.builds.values()
     )
-    assert btn._attr_entity_registry_enabled_default is False
+    assert btn.entity_registry_enabled_default is True
     assert btn._attr_unique_id == "entry_b1_run_button"
     assert btn._attr_name == "Run jarvis-hub build"
 
@@ -67,7 +67,7 @@ def test_stack_deploy_button(monkeypatch, mock_komodo_api):
     [btn] = button.create_deploy_buttons_for_stacks(
         coordinator, mock_komodo_api, "entry", coordinator.data.stacks.values()
     )
-    assert btn._attr_entity_registry_enabled_default is True
+    assert btn.entity_registry_enabled_default is True
     assert btn._attr_unique_id == "entry_s1_deploy_button"
     assert btn._attr_name == "Deploy web stack"
 
@@ -90,7 +90,7 @@ def test_procedure_run_button(monkeypatch, mock_komodo_api):
     )
     # Unique id from before procedures moved to the coordinator must not change.
     assert btn._attr_unique_id == "entry_button_p1"
-    assert btn._attr_entity_registry_enabled_default is True
+    assert btn.entity_registry_enabled_default is True
     assert btn._attr_name == "Run backup procedure"
 
     mock_update = MagicMock()
@@ -113,7 +113,7 @@ def test_action_run_button(monkeypatch, mock_komodo_api):
         coordinator, mock_komodo_api, "entry", coordinator.data.actions.values()
     )
     assert btn._attr_unique_id == "entry_a1_run_button"
-    assert btn._attr_entity_registry_enabled_default is False
+    assert btn.entity_registry_enabled_default is True
     assert btn._attr_name == "Run daily_backup action"
 
     mock_komodo_api.execute.runAction = AsyncMock()

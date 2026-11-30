@@ -33,7 +33,7 @@ def _state_sensors(
     states: type[Enum],
     device_info_fn,
 ) -> list[KomodoSensor]:
-    """Create a disabled-by-default state sensor for each item of a collection."""
+    """Create a state sensor for each item of a collection."""
     sensors: list[KomodoSensor] = []
     for item in items:
 
@@ -54,7 +54,6 @@ def _state_sensors(
                 key=key,
                 device_info=device_info_fn(item, base_url=coordinator.host_url),
                 options=[s.name for s in states],
-                enabled_default=False,
                 attributes_extractor=attributes,
                 resource=resource,
             )
