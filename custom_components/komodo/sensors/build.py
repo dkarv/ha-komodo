@@ -14,7 +14,7 @@ def create_build_sensors(
     entry_id: str,
     builds: Iterable[KomodoBuild],
 ) -> list[KomodoSensor]:
-    """Create sensors for each Komodo build (disabled by default)."""
+    """Create sensors for each Komodo build."""
     sensors: list[KomodoSensor] = []
     for build in builds:
 
@@ -44,7 +44,6 @@ def create_build_sensors(
                 key="build_state",
                 device_info=create_build_device_info(build, base_url=coordinator.host_url),
                 options=[s.name for s in BuildState],
-                enabled_default=False,
                 attributes_extractor=attributes,
                 resource=resource,
             )

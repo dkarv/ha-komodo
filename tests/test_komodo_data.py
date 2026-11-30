@@ -189,7 +189,7 @@ def test_add_builds_and_sensor():
     sensor = sensors[0]
     assert isinstance(sensor, KomodoOptionSensor)
     assert sensor._attr_unique_id == "entry_1_b123_build_state"
-    assert sensor._attr_entity_registry_enabled_default is False
+    assert sensor.entity_registry_enabled_default is True
     assert sensor.native_value == "OK"
     attrs = sensor.extra_state_attributes
     assert attrs["version"] == "1.0.0"
@@ -260,7 +260,7 @@ def test_add_procedures_and_actions():
     )
 
     assert proc_sensor._attr_unique_id == "entry_1_p1_procedure_state"
-    assert proc_sensor._attr_entity_registry_enabled_default is False
+    assert proc_sensor.entity_registry_enabled_default is True
     assert proc_sensor.native_value == "OK"
     assert proc_sensor.extra_state_attributes == {
         "last_run_at": "2026-11-04T05:00:00+00:00",
