@@ -138,42 +138,22 @@ def _server_item(server_id):
     return item
 
 
-def test_kept_collections_are_recounted_and_lose_alerts():
-    previous = KomodoData()
-    previous.add_servers([_server_item("srv1")])
-    previous.add_stacks([_stack_item("s1", [("web", False), ("db", False)], server_id="srv1")])
-    previous.servers["srv1"].alerts.append("ServerCpu")
-    previous.stacks["s1"].alerts.append("StackStateChange")
-
-    # Listing the servers failed, stacks were listed: one stack moved away.
+def test_listing_flags_and_stack_counts():
     data = KomodoData()
-    data.keep_servers(previous)
-    data.add_stacks([_stack_item("s2", [("web", False)], server_id="srv1")])
-    assert data.servers["srv1"] is not previous.servers["srv1"]
-    assert data.servers["srv1"].stack_count == 1
-    assert data.servers["srv1"].service_count == 1
-    assert data.servers["srv1"].alerts == []
-    # The previous refresh's data is left alone.
-    assert previous.servers["srv1"].stack_count == 1
-    assert previous.servers["srv1"].service_count == 2
-    assert previous.servers["srv1"].alerts == ["ServerCpu"]
+    assert not data.stacks_listed and not data.alerts_listed
 
-    # Listing the stacks failed, servers were listed.
-    data = KomodoData()
     data.add_servers([_server_item("srv1")])
-    data.keep_stacks(previous)
-    assert data.servers["srv1"].stack_count == 1
-    assert data.servers["srv1"].service_count == 2
-    assert set(data.stacks["s1"].services) == {"web", "db"}
-    assert data.stacks["s1"].alerts == []
-    assert previous.stacks["s1"].alerts == ["StackStateChange"]
+    data.add_stacks([
+        _stack_item("s1", [("web", False), ("db", False)], server_id="srv1"),
+        _stack_item("s2", [("web", False)], server_id="srv1"),
+    ])
+    assert data.stacks_listed
+    assert data.servers["srv1"].stack_count == 2
+    assert data.servers["srv1"].service_count == 3
 
-    # Nothing to keep on the first refresh.
-    data = KomodoData()
-    data.keep_servers(None)
-    data.keep_stacks(None)
-    data.keep("builds", None)
-    assert data.servers == {} and data.stacks == {} and data.builds == {}
+    data.add_alerts(MagicMock(next_page=None, alerts=[]))
+    assert data.alerts_listed
+    assert data.alert_count == 0
 
 
 def test_add_builds_and_sensor():

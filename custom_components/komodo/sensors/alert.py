@@ -12,8 +12,12 @@ def create_alert_sensors(
     Returns a list of sensors.
     """
 
+    # Unavailable while listing the alerts failed.
+    def listed(data):
+        return data if data.alerts_listed else None
+
     def counter(data):
-        return data.alert_count if data.alert_count is not None else 0
+        return data.alert_count
 
     def joiner(data):
         if data.alert_list:
@@ -36,6 +40,7 @@ def create_alert_sensors(
             extractor=counter,
             key="alert_count",
             device_info=device_info,
+            resource=listed,
         ),
         KomodoSensor(
             coordinator=coordinator,
@@ -43,5 +48,6 @@ def create_alert_sensors(
             extractor=joiner,
             key="alert_list",
             device_info=device_info,
+            resource=listed,
         ),
     ]

@@ -36,6 +36,13 @@ def create_server_sensors(
         def resource(data, sid=server.id):
             return data.servers.get(sid)
 
+        # The alert list and the counts also need their own listing.
+        def alerts_resource(data, sid=server.id):
+            return data.servers.get(sid) if data.alerts_listed else None
+
+        def stacks_resource(data, sid=server.id):
+            return data.servers.get(sid) if data.stacks_listed else None
+
         def extractor(data, sid=server.id):
             srv = data.servers[sid]
             state = srv.state
@@ -67,7 +74,7 @@ def create_server_sensors(
                 extractor=joiner,
                 key="alert_list",
                 device_info=device_info,
-                resource=resource,
+                resource=alerts_resource,
             )
         )
 
@@ -81,7 +88,7 @@ def create_server_sensors(
                 extractor=stack_counter,
                 key="stack_count",
                 device_info=device_info,
-                resource=resource,
+                resource=stacks_resource,
             )
         )
 
@@ -95,7 +102,7 @@ def create_server_sensors(
                 extractor=service_counter,
                 key="service_count",
                 device_info=device_info,
-                resource=resource,
+                resource=stacks_resource,
             )
         )
 

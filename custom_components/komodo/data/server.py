@@ -1,4 +1,3 @@
-import copy
 from typing import Optional
 from komodo_api.types import (
     ServerListItem,
@@ -98,11 +97,3 @@ class KomodoServer:
         if self.disk_total_gb is None or self.disk_used_gb is None:
             return None
         return self.disk_total_gb - self.disk_used_gb
-
-    def carried_over(self) -> "KomodoServer":
-        """Copy for a refresh that keeps this server, without its derived data."""
-        server = copy.copy(self)
-        server.alerts = []
-        server.stack_count = 0
-        server.service_count = 0
-        return server

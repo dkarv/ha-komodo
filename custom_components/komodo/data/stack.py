@@ -1,4 +1,3 @@
-import copy
 from komodo_api.types import (
     ResourceListItem,
     StackListItem,
@@ -41,10 +40,3 @@ class KomodoStack:
     def add_alert(self, alert) -> None:
         """Add an alert to this stack."""
         self.alerts.append(alert.data.type)
-
-    def carried_over(self) -> "KomodoStack":
-        """Copy for a refresh that keeps this stack, without its alerts."""
-        stack = copy.copy(self)
-        stack.alerts = []
-        stack.services = dict(self.services)
-        return stack

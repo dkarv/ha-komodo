@@ -24,8 +24,9 @@ class KomodoData:
     """Wrapper to represent all data fetched from the API.
 
     Only holds resources Komodo listed. A collection whose listing failed is
-    carried over from the previous refresh (keep_*), so a failed request
-    doesn't make its resources disappear for a minute.
+    empty, so its entities are unavailable until the next refresh. Values
+    derived from another listing (server stack counts, alerts) record whether
+    that listing succeeded in stacks_listed and alerts_listed.
     """
 
     servers: Mapping[str, KomodoServer]
@@ -35,6 +36,8 @@ class KomodoData:
     actions: Mapping[str, KomodoAction]
     alert_count: Optional[int]
     alert_list: Optional[List[str]]
+    stacks_listed: bool
+    alerts_listed: bool
 
     def __init__(self):
         self.servers = {}
@@ -44,18 +47,13 @@ class KomodoData:
         self.actions = {}
         self.alert_count = None
         self.alert_list = None
+        self.stacks_listed = False
+        self.alerts_listed = False
 
     def add_servers(self, servers: ListServersResponse):
         """Add servers from response."""
         for server in servers:
             self.servers[server.id] = KomodoServer(server)
-
-    def keep_servers(self, previous: Optional["KomodoData"]) -> None:
-        """Keep the previous refresh's servers, for when listing them failed."""
-        if previous is not None:
-            self.servers = {
-                sid: server.carried_over() for sid, server in previous.servers.items()
-            }
 
     def add_stacks(self, stacks: ListStacksResponse):
         """Add stacks from response. Must run after the servers are set."""
@@ -64,46 +62,16 @@ class KomodoData:
             self.stacks[_stack.id] = stack
             for service in _stack.info.services:
                 stack.add_service(KomodoService(service))
-        self._count_server_stacks()
-
-    def keep_stacks(self, previous: Optional["KomodoData"]) -> None:
-        """Keep the previous refresh's stacks, for when listing them failed.
-
-        Their services keep the container state of the previous refresh, so
-        add_stack_services must be skipped for them.
-        """
-        if previous is not None:
-            self.stacks = {
-                sid: stack.carried_over() for sid, stack in previous.stacks.items()
-            }
-        self._count_server_stacks()
-
-    def _count_server_stacks(self) -> None:
-        """Count the stacks and services of every known server.
-
-        Stacks on a server Komodo didn't list (deleted, or listing the servers
-        failed without previous data) count nowhere.
-        """
-        for server in self.servers.values():
-            server.stack_count = 0
-            server.service_count = 0
-        for stack in self.stacks.values():
+            # A stack without a server, or on one Komodo didn't list, counts nowhere.
             if (server := self.servers.get(stack.server_id)) is not None:
                 server.add_stack()
                 server.add_services(len(stack.services))
+        self.stacks_listed = True
 
     def add_builds(self, builds: ListBuildsResponse):
         """Add builds from response."""
         for build in builds:
             self.builds[build.id] = KomodoBuild(build)
-
-    def keep(self, collection: str, previous: Optional["KomodoData"]) -> None:
-        """Keep a previous collection of builds, procedures or actions.
-
-        Their objects are never changed after creation, so they are shared.
-        """
-        if previous is not None:
-            setattr(self, collection, dict(getattr(previous, collection)))
 
     def add_procedures(self, procedures: ListProceduresResponse):
         """Add procedures from response."""
@@ -140,6 +108,7 @@ class KomodoData:
         An alert on a server or stack Komodo didn't list counts towards the
         global alerts only.
         """
+        self.alerts_listed = True
         self.alert_count = len(alerts.alerts) + (0 if alerts.next_page is None else 99)
         self.alert_list = [alert.data.type for alert in alerts.alerts]
         for alert in alerts.alerts:
