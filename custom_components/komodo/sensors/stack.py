@@ -26,6 +26,9 @@ def create_stack_sensors(
         def resource(data, sid=stack.id):
             return data.stacks.get(sid)
 
+        def alerts_resource(data, sid=stack.id):
+            return data.stacks.get(sid) if data.alerts_listed else None
+
         def extractor(data, sid=stack.id):
             stk = data.stacks[sid]
             return stk.state.name
@@ -54,7 +57,7 @@ def create_stack_sensors(
                 extractor=joiner,
                 key="alert_list",
                 device_info=device_info,
-                resource=resource,
+                resource=alerts_resource,
             )
         )
 

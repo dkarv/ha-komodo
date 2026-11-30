@@ -41,6 +41,7 @@ def _data(stacks, servers=("srv1",)):
     data = KomodoData()
     data.add_servers([_server_item(s) for s in servers])
     data.add_stacks(stacks)
+    data.add_alerts(MagicMock(alerts=[], next_page=None))
     return data
 
 
@@ -215,8 +216,8 @@ async def test_server_devices_follow_the_listed_servers(hass):
     assert device.sw_version == "2.4.0"
 
 
-async def test_failed_listing_keeps_previous_resources(hass):
-    _, coordinator, _ = await _setup(hass, None)
+async def test_failed_listing_makes_its_entities_unavailable(hass):
+    entry, coordinator, _ = await _setup(hass, None)
     read = coordinator.my_api.read
     read.listServers = AsyncMock(return_value=[_server_item("srv1")])
     read.listStacks = AsyncMock(return_value=[_stack_item("s1", ["web"])])
@@ -227,12 +228,68 @@ async def test_failed_listing_keeps_previous_resources(hass):
     read.listActions = AsyncMock(return_value=[])
 
     coordinator.data = await coordinator._async_update_data()
-    assert set(coordinator.data.servers) == {"srv1"}
+    added = _Recorder()
+    await sensor.async_setup_entry(hass, entry, added)
+    entities = added.entities
+    stack_state = entities["entry_s1_stack_state"]
+    server_cpu = entities["entry_srv1_cpu_usage"]
+    stack_count = entities["entry_srv1_stack_count"]
+    service_count = entities["entry_srv1_service_count"]
+    server_alerts = entities["entry_srv1_alert_list"]
+    stack_alerts = entities["entry_s1_alert_list"]
+    alert_count = entities["entry_global_alert_count"]
+    alert_list = entities["entry_global_alert_list"]
+    derived = (stack_count, service_count, server_alerts, stack_alerts, alert_count, alert_list)
+    assert all(e.available for e in (stack_state, server_cpu, *derived))
+    assert stack_count.native_value == 1
 
-    read.listServers.side_effect = Exception("boom")
+    # Stacks and alerts failed, servers were listed: no old values shown as
+    # current, and no false zero counts or cleared alerts.
     read.listStacks.side_effect = Exception("boom")
+    read.listAlerts.side_effect = Exception("boom")
+    coordinator.async_set_updated_data(await coordinator._async_update_data())
+    assert coordinator.data.stacks == {}
+    assert server_cpu.available
+    assert not stack_state.available
+    assert not any(e.available for e in derived)
+    assert stack_count._extract() is None
+
+    # Both back: everything is available again, without duplicate entities.
+    read.listStacks.side_effect = None
+    read.listAlerts.side_effect = None
+    calls = len(added.calls)
+    coordinator.async_set_updated_data(await coordinator._async_update_data())
+    assert all(e.available for e in (stack_state, server_cpu, *derived))
+    assert stack_count._extract() == 1
+    assert len(added.calls) == calls
+
+
+async def test_update_info_survives_a_failed_stacks_listing(hass):
+    from custom_components.komodo.data.service import KomodoUpdateInfo
+
+    _, coordinator, _ = await _setup(hass, None)
+    with_update = _stack_item("s1", [])
+    with_update.info.services = [
+        StackServiceWithUpdate(service="web", image="web:1", update_available=True)
+    ]
+    read = coordinator.my_api.read
+    read.listServers = AsyncMock(return_value=[_server_item("srv1")])
+    read.listStacks = AsyncMock(return_value=[with_update])
+    read.listAlerts = AsyncMock(return_value=MagicMock(alerts=[], next_page=None))
+    read.listAllStackServices = AsyncMock(return_value=[])
+    read.listBuilds = AsyncMock(return_value=[])
+    read.listProcedures = AsyncMock(return_value=[])
+    read.listActions = AsyncMock(return_value=[])
+
+    # The service has no container, so its update info is only carried over.
+    info = KomodoUpdateInfo(0, 0)
+    coordinator._last_listed_stacks = _data([with_update]).stacks
+    coordinator._last_listed_stacks["s1"].services["web"].update_info = info
+
+    read.listStacks.side_effect = Exception("boom")
+    coordinator.data = await coordinator._async_update_data()
+    assert coordinator.data.stacks == {}
+
+    read.listStacks.side_effect = None
     data = await coordinator._async_update_data()
-    assert set(data.servers) == {"srv1"}
-    assert set(data.stacks) == {"s1"}
-    assert data.servers["srv1"].stack_count == 1
-    assert data.servers["srv1"] is not coordinator.data.servers["srv1"]
+    assert data.stacks["s1"].services["web"].update_info is info

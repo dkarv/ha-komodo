@@ -60,6 +60,10 @@ class KomodoCoordinator(DataUpdateCoordinator[KomodoData]):
         self.komodo_version: str | None = None
         # Komodo server id -> device registry id, filled in during entry setup.
         self.server_device_ids: dict[str, str] = {}
+        # The stacks of the last refresh that listed them. Their update info
+        # survives a refresh whose stacks listing failed, so the services'
+        # releases aren't all probed again once the stacks are back.
+        self._last_listed_stacks: dict[str, KomodoStack] = {}
         self._probe_semaphore = asyncio.Semaphore(_MAX_CONCURRENT_PROBES)
         self._probe_repository_locks: dict[str, asyncio.Lock] = {}
 
@@ -100,50 +104,28 @@ class KomodoCoordinator(DataUpdateCoordinator[KomodoData]):
             _LOGGER.debug("Build response: %s", responses[4])
             _LOGGER.debug("Procedure response: %s", responses[5])
             _LOGGER.debug("Action response: %s", responses[6])
+            # A failed listing leaves its collection empty: its entities are
+            # unavailable until the next refresh, as when the whole refresh
+            # fails, rather than showing old values as current.
             data = KomodoData()
-            # A failed listing keeps the previous refresh's resources: an
-            # empty collection would make their entities read "unknown" (and
-            # their counts and alerts zero) until the next refresh.
-            previous = self.data
-
-            # Servers
-            if isinstance(responses[0], Exception):
-                _LOGGER.error("Error fetching servers", exc_info=responses[0])
-                data.keep_servers(previous)
-            else:
-                data.add_servers(responses[0])
-
-            # Stacks (needs servers set first, to count their stacks)
-            stacks_listed = not isinstance(responses[1], Exception)
-            if stacks_listed:
-                data.add_stacks(responses[1])
-            else:
-                _LOGGER.error("Error fetching stacks", exc_info=responses[1])
-                data.keep_stacks(previous)
-
-            # Alerts (needs servers and stacks set first)
-            if isinstance(responses[2], Exception):
-                _LOGGER.error("Error fetching alerts", exc_info=responses[2])
-            else:
+            listings = (
+                ("servers", data.add_servers),
+                # Needs the servers set first, to count their stacks.
+                ("stacks", data.add_stacks),
+                # Needs the servers and stacks set first.
                 # TODO we currently only fetch the first page of alerts
-                data.add_alerts(responses[2])
-
-            # Stack services (needs listed stacks; kept ones keep their state)
-            if isinstance(responses[3], Exception):
-                _LOGGER.error("Error fetching stack services", exc_info=responses[3])
-            elif stacks_listed:
-                data.add_stack_services(responses[3])
-
-            for index, collection, add in (
-                (4, "builds", data.add_builds),
-                (5, "procedures", data.add_procedures),
-                (6, "actions", data.add_actions),
-            ):
-                if isinstance(responses[index], Exception):
-                    _LOGGER.error("Error fetching %s", collection, exc_info=responses[index])
-                    data.keep(collection, previous)
+                ("alerts", data.add_alerts),
+                # Needs the stacks set first.
+                ("stack services", data.add_stack_services),
+                ("builds", data.add_builds),
+                ("procedures", data.add_procedures),
+                ("actions", data.add_actions),
+            )
+            for (name, add), response in zip(listings, responses, strict=True):
+                if isinstance(response, Exception):
+                    _LOGGER.error("Error fetching %s", name, exc_info=response)
                 else:
-                    add(responses[index])
+                    add(response)
 
         self._compute_update_info(data)
         return data
@@ -156,7 +138,7 @@ class KomodoCoordinator(DataUpdateCoordinator[KomodoData]):
         # and immich-machine-learning) list its tags only once.
         tags_cache: dict[str, list[str]] = {}
         for stack_id, stack in new_data.stacks.items():
-            previous_stack = self.data.stacks.get(stack_id) if self.data else None
+            previous_stack = self._last_listed_stacks.get(stack_id)
             for service_id, service in stack.services.items():
                 if not service.update_available:
                     continue
@@ -175,6 +157,8 @@ class KomodoCoordinator(DataUpdateCoordinator[KomodoData]):
                     # update info forward so a pending update isn't lost while
                     # the stack is down and reported as installed=0/latest=0.
                     service.update_info = previous_update_info
+        if new_data.stacks_listed:
+            self._last_listed_stacks = new_data.stacks
 
     def _schedule_release_probe(
         self,
