@@ -14,6 +14,7 @@ from .sensors.stack import create_stack_sensors
 
 from .const import DOMAIN, enabled_container_categories
 from .base import KomodoBase
+from .entities import async_add_entities_on_update
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -26,17 +27,20 @@ async def async_setup_entry(
     """Set up Komodo sensors from config entry."""
     komodo: KomodoBase = hass.data[DOMAIN][entry.entry_id]
 
-    entities = (
-        create_server_sensors(komodo.coordinator, entry.entry_id)
-        + create_stack_sensors(komodo.coordinator, entry.entry_id)
-        + create_alert_sensors(komodo.coordinator, entry.entry_id)
-        + create_build_sensors(komodo.coordinator, entry.entry_id)
-        + create_automation_sensors(komodo.coordinator, entry.entry_id)
-        + create_container_sensors(
-            komodo.coordinator,
-            entry.entry_id,
-            enabled_container_categories(entry.options),
+    def create_entities():
+        return (
+            create_server_sensors(komodo.coordinator, entry.entry_id)
+            + create_stack_sensors(komodo.coordinator, entry.entry_id)
+            + create_alert_sensors(komodo.coordinator, entry.entry_id)
+            + create_build_sensors(komodo.coordinator, entry.entry_id)
+            + create_automation_sensors(komodo.coordinator, entry.entry_id)
+            + create_container_sensors(
+                komodo.coordinator,
+                entry.entry_id,
+                enabled_container_categories(entry.options),
+            )
         )
-    )
 
-    async_add_entities(entities)
+    async_add_entities_on_update(
+        entry, komodo.coordinator, async_add_entities, create_entities
+    )

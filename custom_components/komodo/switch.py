@@ -24,6 +24,7 @@ from komodo_api.types import (
 from .utils import wait_for_completion, create_stack_device_info
 from .const import DOMAIN
 from .base import KomodoBase
+from .entities import async_add_entities_on_update
 from .coordinator import KomodoCoordinator
 from .data.service import KomodoService
 from .data.stack import KomodoStack
@@ -264,6 +265,13 @@ async def async_setup_entry(
     """Setup switch platform."""
     komodo: KomodoBase = hass.data[DOMAIN][entry.entry_id]
 
-    stack_switches = create_switch_entities_for_stacks(komodo.api, komodo.coordinator, entry.entry_id)
-    service_switches = create_switch_entities_for_services(komodo.api, komodo.coordinator, entry.entry_id)
-    async_add_entities(stack_switches + service_switches)
+    def create_entities():
+        return create_switch_entities_for_stacks(
+            komodo.api, komodo.coordinator, entry.entry_id
+        ) + create_switch_entities_for_services(
+            komodo.api, komodo.coordinator, entry.entry_id
+        )
+
+    async_add_entities_on_update(
+        entry, komodo.coordinator, async_add_entities, create_entities
+    )

@@ -19,6 +19,7 @@ from komodo_api.lib import KomodoClient
 from custom_components.komodo.base import KomodoBase
 from custom_components.komodo.const import DOMAIN
 from custom_components.komodo.coordinator import KomodoCoordinator
+from custom_components.komodo.entities import async_add_entities_on_update
 from custom_components.komodo.utils import (
     wait_for_completion,
     create_stack_device_info,
@@ -37,13 +38,18 @@ async def async_setup_entry(
 ):
     komodo: KomodoBase = hass.data[DOMAIN][entry.entry_id]
 
-    async_add_entities(
-        create_procedure_buttons(komodo.coordinator, komodo.api, entry.entry_id)
-        + create_action_buttons(komodo.coordinator, komodo.api, entry.entry_id)
-        + create_deploy_buttons_for_stacks(
-            komodo.coordinator, komodo.api, entry.entry_id
+    def create_entities():
+        return (
+            create_procedure_buttons(komodo.coordinator, komodo.api, entry.entry_id)
+            + create_action_buttons(komodo.coordinator, komodo.api, entry.entry_id)
+            + create_deploy_buttons_for_stacks(
+                komodo.coordinator, komodo.api, entry.entry_id
+            )
+            + create_build_buttons(komodo.coordinator, komodo.api, entry.entry_id)
         )
-        + create_build_buttons(komodo.coordinator, komodo.api, entry.entry_id)
+
+    async_add_entities_on_update(
+        entry, komodo.coordinator, async_add_entities, create_entities
     )
 
 

@@ -18,6 +18,7 @@ from .const import DOMAIN
 from .base import KomodoBase
 from .coordinator import KomodoCoordinator
 from .data.service import KomodoService
+from .entities import async_add_entities_on_update
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -157,5 +158,9 @@ async def async_setup_entry(
     """Setup update platform."""
     komodo: KomodoBase = hass.data[DOMAIN][entry.entry_id]
 
-    entities = create_update_entities_for_services(komodo.coordinator, entry.entry_id)
-    async_add_entities(entities)
+    async_add_entities_on_update(
+        entry,
+        komodo.coordinator,
+        async_add_entities,
+        lambda: create_update_entities_for_services(komodo.coordinator, entry.entry_id),
+    )

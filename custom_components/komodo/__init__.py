@@ -6,7 +6,7 @@ from custom_components.komodo import coordinator
 from komodo_api.lib import ApiKeyInitOptions
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import (
     config_validation as cv,
@@ -59,11 +59,39 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await komodo.coordinator.async_config_entry_first_refresh()
 
     # Register the server devices up front, so the stack devices of all platforms
-    # can reference them via their device registry id.
+    # can reference them via their device registry id. The listener is added
+    # before the platforms' own ones, so servers added later are registered
+    # before the platforms create entities for their stacks.
+    _async_register_server_devices(hass, entry, komodo)
+    entry.async_on_unload(
+        komodo.coordinator.async_add_listener(
+            lambda: _async_register_server_devices(hass, entry, komodo)
+        )
+    )
+
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
+
+    return True
+
+
+@callback
+def _async_register_server_devices(
+    hass: HomeAssistant, entry: ConfigEntry, komodo: KomodoBase
+) -> None:
+    """Register a device for every server not registered yet."""
+    coordinator = komodo.coordinator
+    new_servers = [
+        server
+        for server in coordinator.data.servers.values()
+        if server.id not in coordinator.server_device_ids
+    ]
+    if not new_servers:
+        return
     device_reg = dr.async_get(hass)
-    base_url = komodo.coordinator.host_url
-    komodo.coordinator.server_device_ids = {
-        server.id: device_reg.async_get_or_create(
+    base_url = coordinator.host_url
+    for server in new_servers:
+        coordinator.server_device_ids[server.id] = device_reg.async_get_or_create(
             config_entry_id=entry.entry_id,
             identifiers={(DOMAIN, server.id)},
             name=server.name,
@@ -72,13 +100,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             sw_version=server.periphery_version,
             configuration_url=resource_url(base_url, "servers", server.id),
         ).id
-        for server in komodo.coordinator.data.servers.values()
-    }
-
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    entry.async_on_unload(entry.add_update_listener(_async_entry_updated))
-
-    return True
 
 
 async def _async_entry_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
