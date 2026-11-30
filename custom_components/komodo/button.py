@@ -72,7 +72,6 @@ class KomodoExecuteButton(CoordinatorEntity[KomodoCoordinator], ButtonEntity):
         icon: str,
         action: Callable[[KomodoClient], Awaitable[Update]],
         resource: Callable[[KomodoData], object | None],
-        enabled_default: bool = True,
     ) -> None:
         """Initialize the button entity."""
         super().__init__(coordinator)
@@ -83,7 +82,6 @@ class KomodoExecuteButton(CoordinatorEntity[KomodoCoordinator], ButtonEntity):
         self._attr_name = name
         self._attr_device_info = device_info
         self._attr_icon = icon
-        self._attr_entity_registry_enabled_default = enabled_default
 
     @property
     def available(self) -> bool:
@@ -135,7 +133,7 @@ def create_build_buttons(
     entry_id: str,
     builds: Iterable[KomodoBuild],
 ) -> list[KomodoExecuteButton]:
-    """Create a run button for each build (disabled by default)."""
+    """Create a run button for each build."""
     return [
         KomodoExecuteButton(
             coordinator=coordinator,
@@ -146,7 +144,6 @@ def create_build_buttons(
             icon="mdi:hammer-wrench",
             resource=lambda data, rid=build.id: data.builds.get(rid),
             action=lambda api, bid=build.id: api.execute.runBuild(RunBuild(build=bid)),
-            enabled_default=False,
         )
         for build in builds
     ]
@@ -186,7 +183,7 @@ def create_action_buttons(
     entry_id: str,
     actions: Iterable[KomodoAction],
 ) -> list[KomodoExecuteButton]:
-    """Create a run button for each action (disabled by default)."""
+    """Create a run button for each action."""
     return [
         KomodoExecuteButton(
             coordinator=coordinator,
@@ -199,7 +196,6 @@ def create_action_buttons(
             action=lambda api, aid=action.id: api.execute.runAction(
                 RunAction(action=aid)
             ),
-            enabled_default=False,
         )
         for action in actions
     ]
