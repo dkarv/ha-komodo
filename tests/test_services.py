@@ -158,8 +158,10 @@ async def test_non_server_device_rejected(hass, setup):
     komodo.api.execute.restartAllContainers.assert_not_called()
 
 
-async def test_placeholder_server_rejected(hass, setup):
-    _, devices = _add_instance(hass, "e1", [_server("gone", "Unknown Server gone", state=None)])
+async def test_deleted_server_rejected(hass, setup):
+    komodo, devices = _add_instance(hass, "e1", [_server("gone", "vm")])
+    # Deleted in Komodo: its device remains, but the data no longer lists it.
+    komodo.coordinator.data.servers = {}
 
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(

@@ -21,7 +21,12 @@ from .stack import KomodoStack
 
 
 class KomodoData:
-    """Wrapper to represent all data fetched from the API."""
+    """Wrapper to represent all data fetched from the API.
+
+    Only holds resources Komodo listed. A collection whose listing failed is
+    carried over from the previous refresh (keep_*), so a failed request
+    doesn't make its resources disappear for a minute.
+    """
 
     servers: Mapping[str, KomodoServer]
     stacks: Mapping[str, KomodoStack]
@@ -45,36 +50,60 @@ class KomodoData:
         for server in servers:
             self.servers[server.id] = KomodoServer(server)
 
-    def get_server(self, server_id: str) -> KomodoServer:
-        """Get server by ID."""
-        server = self.servers.get(server_id)
-        if server is None:
-            server = KomodoServer.unknown(server_id)
-            self.servers[server_id] = server
-        return server
+    def keep_servers(self, previous: Optional["KomodoData"]) -> None:
+        """Keep the previous refresh's servers, for when listing them failed."""
+        if previous is not None:
+            self.servers = {
+                sid: server.carried_over() for sid, server in previous.servers.items()
+            }
 
     def add_stacks(self, stacks: ListStacksResponse):
-        """Add stacks from response.
-        services: Mapping of (stack_id, service_name) to service details.
-        """
+        """Add stacks from response. Must run after the servers are set."""
         for _stack in stacks:
             stack = KomodoStack(_stack)
             self.stacks[_stack.id] = stack
-
-            # Update server stack count. Unassigned stacks have no server, so
-            # don't create an "Unknown Server" placeholder for them.
-            if stack.server_id:
-                server = self.get_server(stack.server_id)
-                server.add_stack()
-                server.add_services(len(_stack.info.services))
-
             for service in _stack.info.services:
                 stack.add_service(KomodoService(service))
+        self._count_server_stacks()
+
+    def keep_stacks(self, previous: Optional["KomodoData"]) -> None:
+        """Keep the previous refresh's stacks, for when listing them failed.
+
+        Their services keep the container state of the previous refresh, so
+        add_stack_services must be skipped for them.
+        """
+        if previous is not None:
+            self.stacks = {
+                sid: stack.carried_over() for sid, stack in previous.stacks.items()
+            }
+        self._count_server_stacks()
+
+    def _count_server_stacks(self) -> None:
+        """Count the stacks and services of every known server.
+
+        Stacks on a server Komodo didn't list (deleted, or listing the servers
+        failed without previous data) count nowhere.
+        """
+        for server in self.servers.values():
+            server.stack_count = 0
+            server.service_count = 0
+        for stack in self.stacks.values():
+            if (server := self.servers.get(stack.server_id)) is not None:
+                server.add_stack()
+                server.add_services(len(stack.services))
 
     def add_builds(self, builds: ListBuildsResponse):
         """Add builds from response."""
         for build in builds:
             self.builds[build.id] = KomodoBuild(build)
+
+    def keep(self, collection: str, previous: Optional["KomodoData"]) -> None:
+        """Keep a previous collection of builds, procedures or actions.
+
+        Their objects are never changed after creation, so they are shared.
+        """
+        if previous is not None:
+            setattr(self, collection, dict(getattr(previous, collection)))
 
     def add_procedures(self, procedures: ListProceduresResponse):
         """Add procedures from response."""
@@ -100,20 +129,25 @@ class KomodoData:
             if service is not None:
                 service.apply_container(item.container)
 
-    def get_stack(self, stack_id: str) -> KomodoStack:
-        """Get stack by ID."""
+    def find_service(self, stack_id: str, name: str) -> Optional[KomodoService]:
+        """Return a stack's service, None if either doesn't exist."""
         stack = self.stacks.get(stack_id)
-        if stack is None:
-            stack = KomodoStack.unknown(stack_id)
-            self.stacks[stack_id] = stack
-        return stack
+        return stack.services.get(name) if stack is not None else None
 
     def add_alerts(self, alerts: ListAlertsResponse):
-        """Add alerts from response."""
+        """Add alerts from response. Must run after the servers and stacks are set.
+
+        An alert on a server or stack Komodo didn't list counts towards the
+        global alerts only.
+        """
         self.alert_count = len(alerts.alerts) + (0 if alerts.next_page is None else 99)
         self.alert_list = [alert.data.type for alert in alerts.alerts]
         for alert in alerts.alerts:
             if isinstance(alert.target, ResourceTargetServer):
-                self.get_server(alert.target.id).add_alert(alert)
+                target = self.servers.get(alert.target.id)
             elif isinstance(alert.target, ResourceTargetStack):
-                self.get_stack(alert.target.id).add_alert(alert)
+                target = self.stacks.get(alert.target.id)
+            else:
+                continue
+            if target is not None:
+                target.add_alert(alert)

@@ -1,6 +1,9 @@
+from collections.abc import Iterable
+
 from komodo_api.types import BuildState
 
 from ..coordinator import KomodoCoordinator
+from ..data.build import KomodoBuild
 from ..data.komodo_data import KomodoData
 from ..utils import create_build_device_info
 from .common import KomodoOptionSensor, KomodoSensor
@@ -9,19 +12,20 @@ from .common import KomodoOptionSensor, KomodoSensor
 def create_build_sensors(
     coordinator: KomodoCoordinator,
     entry_id: str,
+    builds: Iterable[KomodoBuild],
 ) -> list[KomodoSensor]:
     """Create sensors for each Komodo build (disabled by default)."""
     sensors: list[KomodoSensor] = []
-    for build in coordinator.data.builds.values():
+    for build in builds:
+
+        def resource(data: KomodoData, bid=build.id) -> KomodoBuild | None:
+            return data.builds.get(bid)
 
         def state(data: KomodoData, bid=build.id) -> str:
-            b = data.builds.get(bid)
-            return b.state.name if b else BuildState.UNKNOWN.name
+            return data.builds[bid].state.name
 
-        def attributes(data: KomodoData, bid=build.id) -> dict | None:
-            b = data.builds.get(bid)
-            if b is None:
-                return None
+        def attributes(data: KomodoData, bid=build.id) -> dict:
+            b = data.builds[bid]
             return {
                 "version": b.version,
                 "built_hash": b.built_hash,
@@ -42,6 +46,7 @@ def create_build_sensors(
                 options=[s.name for s in BuildState],
                 enabled_default=False,
                 attributes_extractor=attributes,
+                resource=resource,
             )
         )
 

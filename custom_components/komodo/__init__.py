@@ -62,10 +62,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # can reference them via their device registry id. The listener is added
     # before the platforms' own ones, so servers added later are registered
     # before the platforms create entities for their stacks.
-    _async_register_server_devices(hass, entry, komodo)
+    _async_sync_server_devices(hass, entry, komodo)
     entry.async_on_unload(
         komodo.coordinator.async_add_listener(
-            lambda: _async_register_server_devices(hass, entry, komodo)
+            lambda: _async_sync_server_devices(hass, entry, komodo)
         )
     )
 
@@ -76,21 +76,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 @callback
-def _async_register_server_devices(
+def _async_sync_server_devices(
     hass: HomeAssistant, entry: ConfigEntry, komodo: KomodoBase
 ) -> None:
-    """Register a device for every server not registered yet."""
+    """Register or update the device of every server Komodo lists.
+
+    async_get_or_create updates an existing device's name and version, so a
+    server renamed or upgraded in Komodo is updated here too, and only writes
+    to the registry when something changed. The data holds only servers
+    Komodo listed (or kept from the previous refresh), never placeholders.
+    """
     coordinator = komodo.coordinator
-    new_servers = [
-        server
-        for server in coordinator.data.servers.values()
-        if server.id not in coordinator.server_device_ids
-    ]
-    if not new_servers:
-        return
     device_reg = dr.async_get(hass)
     base_url = coordinator.host_url
-    for server in new_servers:
+    for server in coordinator.data.servers.values():
         coordinator.server_device_ids[server.id] = device_reg.async_get_or_create(
             config_entry_id=entry.entry_id,
             identifiers={(DOMAIN, server.id)},

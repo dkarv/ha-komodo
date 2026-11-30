@@ -1,3 +1,5 @@
+from collections.abc import Iterable
+
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfInformation
 
@@ -8,6 +10,8 @@ from ..const import (
     CONF_CONTAINER_NETWORK,
 )
 from ..coordinator import KomodoCoordinator
+from ..data.service import KomodoService
+from ..data.stack import KomodoStack
 from ..utils import create_stack_device_info
 from .common import KomodoSensor
 
@@ -36,6 +40,7 @@ def create_container_sensors(
     coordinator: KomodoCoordinator,
     entry_id: str,
     enabled_categories: frozenset[str],
+    services: Iterable[tuple[KomodoStack, KomodoService]],
 ) -> list[KomodoSensor]:
     """Return diagnostic sensors for every stack service container.
 
@@ -43,36 +48,36 @@ def create_container_sensors(
     long-term statistics for these (potentially many) sensors.
     """
     sensors: list[KomodoSensor] = []
-    for stack in coordinator.data.stacks.values():
+    for stack, service in services:
         device_info = create_stack_device_info(
             stack, coordinator.server_device_ids, base_url=coordinator.host_url
         )
+        item_id = f"{entry_id}_{stack.id}_{service.name}"
 
-        for service in stack.services.values():
-            item_id = f"{entry_id}_{stack.id}_{service.name}"
+        def resource(data, sid=stack.id, name=service.name):
+            return data.find_service(sid, name)
 
-            for key, (category, attr, (unit, device_class), suggested_unit) in CONTAINER_SENSORS.items():
+        for key, (category, attr, (unit, device_class), suggested_unit) in CONTAINER_SENSORS.items():
 
-                def extractor(data, sid=stack.id, name=service.name, attr=attr):
-                    stk = data.stacks.get(sid)
-                    svc = stk.services.get(name) if stk else None
-                    return getattr(svc, attr) if svc else None
+            def extractor(data, sid=stack.id, name=service.name, attr=attr):
+                return getattr(data.find_service(sid, name), attr)
 
-                sensors.append(
-                    KomodoSensor(
-                        coordinator=coordinator,
-                        item_id=item_id,
-                        extractor=extractor,
-                        key=key,
-                        device_info=device_info,
-                        native_unit_of_measurement=unit,
-                        device_class=device_class,
-                        suggested_unit_of_measurement=suggested_unit,
-                        suggested_display_precision=1,
-                        entity_category=EntityCategory.DIAGNOSTIC,
-                        enabled_default=category in enabled_categories,
-                        translation_placeholders={"service": service.name},
-                    )
+            sensors.append(
+                KomodoSensor(
+                    coordinator=coordinator,
+                    item_id=item_id,
+                    extractor=extractor,
+                    key=key,
+                    device_info=device_info,
+                    native_unit_of_measurement=unit,
+                    device_class=device_class,
+                    suggested_unit_of_measurement=suggested_unit,
+                    suggested_display_precision=1,
+                    entity_category=EntityCategory.DIAGNOSTIC,
+                    enabled_default=category in enabled_categories,
+                    translation_placeholders={"service": service.name},
+                    resource=resource,
                 )
+            )
 
     return sensors

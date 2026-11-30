@@ -1,21 +1,26 @@
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 from homeassistant.helpers import device_registry as dr
 from komodo_api.types import StackServiceWithUpdate
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+import custom_components.komodo.sensor as sensor
 import custom_components.komodo.update as update
-from custom_components.komodo import _async_register_server_devices
+from custom_components.komodo import _async_sync_server_devices
 from custom_components.komodo.const import DOMAIN
 from custom_components.komodo.coordinator import KomodoCoordinator
 from custom_components.komodo.data.komodo_data import KomodoData
-from custom_components.komodo.entities import async_add_entities_on_update
+from custom_components.komodo.entities import (
+    ResourceTracker,
+    async_add_entities_on_update,
+)
 
 
-def _server_item(server_id):
+def _server_item(server_id, name=None, version="2.3.3"):
     item = MagicMock(id=server_id)
-    item.name = server_id
-    item.info.version = "2.3.3"
+    item.name = name or server_id
+    item.info.version = version
+    item.info.stats = None
     return item
 
 
@@ -39,10 +44,6 @@ def _data(stacks, servers=("srv1",)):
     return data
 
 
-def _entity(unique_id):
-    return MagicMock(unique_id=unique_id)
-
-
 async def _setup(hass, data):
     entry = MockConfigEntry(domain=DOMAIN, entry_id="entry")
     entry.add_to_hass(hass)
@@ -58,42 +59,72 @@ class _Recorder:
 
     def __init__(self):
         self.calls: list[list[str]] = []
+        self.entities: dict[str, object] = {}
 
     def __call__(self, entities, update_before_add=False):
+        entities = list(entities)
         self.calls.append([entity.unique_id for entity in entities])
+        self.entities.update((entity.unique_id, entity) for entity in entities)
 
 
-async def test_adds_only_new_entities(hass):
-    entry, coordinator, _ = await _setup(hass, _data([]))
-    current = [_entity("a")]
+def test_tracker_hands_out_each_resource_once():
+    tracker = ResourceTracker()
+    new = tracker.new_resources(_data([_stack_item("s1", ["web"])]))
+    assert [s.id for s in new.servers] == ["srv1"]
+    assert [s.id for s in new.stacks] == ["s1"]
+    assert [(st.id, sv.name) for st, sv in new.services] == [("s1", "web")]
+
+    assert not tracker.new_resources(_data([_stack_item("s1", ["web"])]))
+
+    # A known stack gaining a service only hands out the service.
+    new = tracker.new_resources(_data([_stack_item("s1", ["web", "db"])]))
+    assert new.stacks == []
+    assert [(st.id, sv.name) for st, sv in new.services] == [("s1", "db")]
+
+    # A resource that disappears and comes back isn't new: its entities
+    # still exist (unavailable meanwhile).
+    assert not tracker.new_resources(_data([], servers=()))
+    assert not tracker.new_resources(_data([_stack_item("s1", ["web", "db"])]))
+
+
+async def test_factories_only_run_for_new_resources(hass):
+    entry, coordinator, _ = await _setup(hass, _data([_stack_item("s1", [])]))
+    created = []
     added = _Recorder()
 
-    async_add_entities_on_update(entry, coordinator, added, lambda: list(current))
-    assert added.calls == [["a"]]
+    def create_entities(new):
+        created.append([s.id for s in new.stacks])
+        return [MagicMock(unique_id=f"{s.id}_x") for s in new.stacks]
 
-    # A refresh without new entities adds nothing.
-    coordinator.async_set_updated_data(coordinator.data)
-    assert added.calls == [["a"]]
+    async_add_entities_on_update(entry, coordinator, added, create_entities)
+    assert added.calls == [["s1_x"]]
 
-    current.append(_entity("b"))
-    coordinator.async_set_updated_data(coordinator.data)
-    assert added.calls == [["a"], ["b"]]
+    # A refresh without new resources doesn't build any entities.
+    coordinator.async_set_updated_data(_data([_stack_item("s1", [])]))
+    assert created == [["s1"]]
+
+    coordinator.async_set_updated_data(_data([_stack_item("s1", []), _stack_item("s2", [])]))
+    assert created == [["s1"], ["s2"]]
+    assert added.calls == [["s1_x"], ["s2_x"]]
 
 
 async def test_stops_adding_after_unload(hass):
-    entry, coordinator, _ = await _setup(hass, _data([]))
-    current = [_entity("a")]
+    entry, coordinator, _ = await _setup(hass, _data([_stack_item("s1", [])]))
     added = _Recorder()
 
-    async_add_entities_on_update(entry, coordinator, added, lambda: list(current))
+    async_add_entities_on_update(
+        entry,
+        coordinator,
+        added,
+        lambda new: [MagicMock(unique_id=s.id) for s in new.stacks],
+    )
     # MockConfigEntry isn't loaded through HA here, so run the unload
     # callbacks the way HA does when the entry is unloaded.
     for unload in entry._on_unload or []:
         unload()
 
-    current.append(_entity("b"))
-    coordinator.async_set_updated_data(coordinator.data)
-    assert added.calls == [["a"]]
+    coordinator.async_set_updated_data(_data([_stack_item("s1", []), _stack_item("s2", [])]))
+    assert added.calls == [["s1"]]
 
 
 async def test_update_entities_for_services_reported_after_setup(hass):
@@ -129,17 +160,79 @@ async def test_update_entities_for_services_reported_after_setup(hass):
     assert added.calls[-1] == ["entry_s3_web_update"]
 
 
-async def test_server_devices_registered_when_servers_appear(hass):
-    entry, coordinator, komodo = await _setup(hass, _data([], servers=("srv1",)))
+async def test_deleted_resources_make_entities_unavailable(hass):
+    entry, coordinator, _ = await _setup(hass, _data([_stack_item("s1", ["web"])]))
+    added = _Recorder()
+    await sensor.async_setup_entry(hass, entry, added)
 
-    _async_register_server_devices(hass, entry, komodo)
+    stack_state = added.entities["entry_s1_stack_state"]
+    server_cpu = added.entities["entry_srv1_cpu_usage"]
+    container_cpu = added.entities["entry_s1_web_container_cpu_usage"]
+    alerts = added.entities["entry_global_alert_count"]
+    assert stack_state.available and server_cpu.available and container_cpu.available
+
+    # Stack and server deleted in Komodo: no placeholders, no crash.
+    coordinator.async_set_updated_data(_data([], servers=()))
+    assert coordinator.data.servers == {} and coordinator.data.stacks == {}
+    assert not stack_state.available
+    assert not server_cpu.available
+    assert not container_cpu.available
+    assert stack_state._extract() is None
+    assert alerts.available
+
+    coordinator.async_set_updated_data(_data([_stack_item("s1", ["web"])]))
+    assert stack_state.available and server_cpu.available and container_cpu.available
+    # Coming back doesn't add the entities a second time.
+    assert len(added.calls) == 2  # alert sensors, then the resources' sensors
+
+
+async def test_server_devices_follow_the_listed_servers(hass):
+    entry, coordinator, komodo = await _setup(hass, _data([], servers=("srv1",)))
+    device_reg = dr.async_get(hass)
+
+    _async_sync_server_devices(hass, entry, komodo)
     assert set(coordinator.server_device_ids) == {"srv1"}
     srv1_device = coordinator.server_device_ids["srv1"]
 
-    coordinator.data = _data([], servers=("srv1", "srv2"))
-    _async_register_server_devices(hass, entry, komodo)
+    # A new server gets a device; a stack on a server Komodo doesn't list
+    # doesn't create one.
+    coordinator.data = _data([_stack_item("s1", [], server_id="gone")], servers=("srv1", "srv2"))
+    _async_sync_server_devices(hass, entry, komodo)
     assert set(coordinator.server_device_ids) == {"srv1", "srv2"}
     assert coordinator.server_device_ids["srv1"] == srv1_device
+    assert all(
+        (DOMAIN, "gone") not in device.identifiers
+        for device in dr.async_entries_for_config_entry(device_reg, entry.entry_id)
+    )
 
-    device = dr.async_get(hass).async_get(coordinator.server_device_ids["srv2"])
-    assert device.identifiers == {(DOMAIN, "srv2")}
+    # Renamed and upgraded in Komodo: the device follows.
+    data = KomodoData()
+    data.add_servers([_server_item("srv1", name="vm-renamed", version="2.4.0")])
+    coordinator.data = data
+    _async_sync_server_devices(hass, entry, komodo)
+    device = device_reg.async_get(srv1_device)
+    assert device.name == "vm-renamed"
+    assert device.sw_version == "2.4.0"
+
+
+async def test_failed_listing_keeps_previous_resources(hass):
+    _, coordinator, _ = await _setup(hass, None)
+    read = coordinator.my_api.read
+    read.listServers = AsyncMock(return_value=[_server_item("srv1")])
+    read.listStacks = AsyncMock(return_value=[_stack_item("s1", ["web"])])
+    read.listAlerts = AsyncMock(return_value=MagicMock(alerts=[], next_page=None))
+    read.listAllStackServices = AsyncMock(return_value=[])
+    read.listBuilds = AsyncMock(return_value=[])
+    read.listProcedures = AsyncMock(return_value=[])
+    read.listActions = AsyncMock(return_value=[])
+
+    coordinator.data = await coordinator._async_update_data()
+    assert set(coordinator.data.servers) == {"srv1"}
+
+    read.listServers.side_effect = Exception("boom")
+    read.listStacks.side_effect = Exception("boom")
+    data = await coordinator._async_update_data()
+    assert set(data.servers) == {"srv1"}
+    assert set(data.stacks) == {"s1"}
+    assert data.servers["srv1"].stack_count == 1
+    assert data.servers["srv1"] is not coordinator.data.servers["srv1"]

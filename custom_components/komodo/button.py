@@ -1,4 +1,4 @@
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.core import HomeAssistant
@@ -19,7 +19,14 @@ from komodo_api.lib import KomodoClient
 from custom_components.komodo.base import KomodoBase
 from custom_components.komodo.const import DOMAIN
 from custom_components.komodo.coordinator import KomodoCoordinator
-from custom_components.komodo.entities import async_add_entities_on_update
+from custom_components.komodo.data.automation import KomodoAction, KomodoProcedure
+from custom_components.komodo.data.build import KomodoBuild
+from custom_components.komodo.data.komodo_data import KomodoData
+from custom_components.komodo.data.stack import KomodoStack
+from custom_components.komodo.entities import (
+    NewResources,
+    async_add_entities_on_update,
+)
 from custom_components.komodo.utils import (
     wait_for_completion,
     create_stack_device_info,
@@ -38,14 +45,13 @@ async def async_setup_entry(
 ):
     komodo: KomodoBase = hass.data[DOMAIN][entry.entry_id]
 
-    def create_entities():
+    def create_entities(new: NewResources):
+        coordinator, api, entry_id = komodo.coordinator, komodo.api, entry.entry_id
         return (
-            create_procedure_buttons(komodo.coordinator, komodo.api, entry.entry_id)
-            + create_action_buttons(komodo.coordinator, komodo.api, entry.entry_id)
-            + create_deploy_buttons_for_stacks(
-                komodo.coordinator, komodo.api, entry.entry_id
-            )
-            + create_build_buttons(komodo.coordinator, komodo.api, entry.entry_id)
+            create_procedure_buttons(coordinator, api, entry_id, new.procedures)
+            + create_action_buttons(coordinator, api, entry_id, new.actions)
+            + create_deploy_buttons_for_stacks(coordinator, api, entry_id, new.stacks)
+            + create_build_buttons(coordinator, api, entry_id, new.builds)
         )
 
     async_add_entities_on_update(
@@ -65,17 +71,24 @@ class KomodoExecuteButton(CoordinatorEntity[KomodoCoordinator], ButtonEntity):
         device_info: DeviceInfo,
         icon: str,
         action: Callable[[KomodoClient], Awaitable[Update]],
+        resource: Callable[[KomodoData], object | None],
         enabled_default: bool = True,
     ) -> None:
         """Initialize the button entity."""
         super().__init__(coordinator)
         self._api = api
         self._action = action
+        self._resource = resource
         self._attr_unique_id = unique_id
         self._attr_name = name
         self._attr_device_info = device_info
         self._attr_icon = icon
         self._attr_entity_registry_enabled_default = enabled_default
+
+    @property
+    def available(self) -> bool:
+        """Return if the coordinator works and the resource still exists."""
+        return super().available and self._resource(self.coordinator.data) is not None
 
     async def async_press(self) -> None:
         """Run the action, wait for completion and refresh the coordinator."""
@@ -94,6 +107,7 @@ def create_deploy_buttons_for_stacks(
     coordinator: KomodoCoordinator,
     api: KomodoClient,
     entry_id: str,
+    stacks: Iterable[KomodoStack],
 ) -> list[KomodoExecuteButton]:
     """Create a deploy button for each stack."""
     return [
@@ -106,11 +120,12 @@ def create_deploy_buttons_for_stacks(
                 stack, coordinator.server_device_ids, base_url=coordinator.host_url
             ),
             icon="mdi:rocket-launch",
+            resource=lambda data, rid=stack.id: data.stacks.get(rid),
             action=lambda api, sid=stack.id: api.execute.deployStack(
                 DeployStack(stack=sid)
             ),
         )
-        for stack in coordinator.data.stacks.values()
+        for stack in stacks
     ]
 
 
@@ -118,6 +133,7 @@ def create_build_buttons(
     coordinator: KomodoCoordinator,
     api: KomodoClient,
     entry_id: str,
+    builds: Iterable[KomodoBuild],
 ) -> list[KomodoExecuteButton]:
     """Create a run button for each build (disabled by default)."""
     return [
@@ -128,10 +144,11 @@ def create_build_buttons(
             name=f"Run {build.name} build",
             device_info=create_build_device_info(build, base_url=coordinator.host_url),
             icon="mdi:hammer-wrench",
+            resource=lambda data, rid=build.id: data.builds.get(rid),
             action=lambda api, bid=build.id: api.execute.runBuild(RunBuild(build=bid)),
             enabled_default=False,
         )
-        for build in coordinator.data.builds.values()
+        for build in builds
     ]
 
 
@@ -139,6 +156,7 @@ def create_procedure_buttons(
     coordinator: KomodoCoordinator,
     api: KomodoClient,
     entry_id: str,
+    procedures: Iterable[KomodoProcedure],
 ) -> list[KomodoExecuteButton]:
     """Create a run button for each procedure."""
     return [
@@ -153,11 +171,12 @@ def create_procedure_buttons(
                 procedure, base_url=coordinator.host_url
             ),
             icon="mdi:play-speed",
+            resource=lambda data, rid=procedure.id: data.procedures.get(rid),
             action=lambda api, pid=procedure.id: api.execute.runProcedure(
                 RunProcedure(procedure=pid)
             ),
         )
-        for procedure in coordinator.data.procedures.values()
+        for procedure in procedures
     ]
 
 
@@ -165,6 +184,7 @@ def create_action_buttons(
     coordinator: KomodoCoordinator,
     api: KomodoClient,
     entry_id: str,
+    actions: Iterable[KomodoAction],
 ) -> list[KomodoExecuteButton]:
     """Create a run button for each action (disabled by default)."""
     return [
@@ -175,10 +195,11 @@ def create_action_buttons(
             name=f"Run {action.name} action",
             device_info=create_action_device_info(action, base_url=coordinator.host_url),
             icon="mdi:script-text-play",
+            resource=lambda data, rid=action.id: data.actions.get(rid),
             action=lambda api, aid=action.id: api.execute.runAction(
                 RunAction(action=aid)
             ),
             enabled_default=False,
         )
-        for action in coordinator.data.actions.values()
+        for action in actions
     ]

@@ -1,3 +1,4 @@
+import copy
 from typing import Optional
 from komodo_api.types import (
     ServerListItem,
@@ -98,16 +99,10 @@ class KomodoServer:
             return None
         return self.disk_total_gb - self.disk_used_gb
 
-    @classmethod
-    def unknown(cls, server_id: str) -> "KomodoServer":
-        """Create unknown server."""
-        self = cls.__new__(cls)
-        self.id = server_id
-        self.name = f"Unknown Server {server_id}"
-        self.state = None
-        self.alerts = []
-        self.stack_count = 0
-        self.service_count = 0
-        self.periphery_version = None
-        self._reset_stats()
-        return self
+    def carried_over(self) -> "KomodoServer":
+        """Copy for a refresh that keeps this server, without its derived data."""
+        server = copy.copy(self)
+        server.alerts = []
+        server.stack_count = 0
+        server.service_count = 0
+        return server

@@ -5,6 +5,7 @@ from homeassistant.const import EntityCategory
 from komodo_api.types import ContainerListItem, ContainerStateStatusEnum, ContainerStats
 
 from custom_components.komodo.data.komodo_data import KomodoData
+from custom_components.komodo.entities import ResourceTracker
 from custom_components.komodo.sensors.container import (
     CONTAINER_SENSORS,
     container_sensor_category,
@@ -49,12 +50,18 @@ def _coordinator():
     return coordinator
 
 
+def _create(enabled):
+    coordinator = _coordinator()
+    services = ResourceTracker().new_resources(coordinator.data).services
+    return create_container_sensors(coordinator, "e", enabled, services)
+
+
 def _by_id(sensors):
     return {s.unique_id: s for s in sensors}
 
 
 def test_container_sensor_values():
-    sensors = _by_id(create_container_sensors(_coordinator(), "e", frozenset()))
+    sensors = _by_id(_create(frozenset()))
     assert sensors["e_s1_web_container_cpu_usage"].native_value == 1.0
     assert sensors["e_s1_web_container_memory_used"].native_value == 12 * 1024**2
     assert sensors["e_s1_web_container_network_rx"].native_value == 1500
@@ -70,7 +77,7 @@ def test_container_sensor_values():
     [frozenset(), frozenset(CONTAINER_CATEGORIES), frozenset({CONF_CONTAINER_CPU, CONF_CONTAINER_MEMORY})],
 )
 def test_container_sensor_attributes(enabled):
-    sensors = create_container_sensors(_coordinator(), "e", enabled)
+    sensors = _create(enabled)
     assert len(sensors) == 2 * len(CONTAINER_SENSORS)
     for sensor in sensors:
         # No state class -> no long-term statistics

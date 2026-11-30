@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import logging
+from collections.abc import Iterable
 from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
@@ -24,7 +25,7 @@ from komodo_api.types import (
 from .utils import wait_for_completion, create_stack_device_info
 from .const import DOMAIN
 from .base import KomodoBase
-from .entities import async_add_entities_on_update
+from .entities import NewResources, async_add_entities_on_update
 from .coordinator import KomodoCoordinator
 from .data.service import KomodoService
 from .data.stack import KomodoStack
@@ -64,10 +65,12 @@ class KomodoServiceSwitch(CoordinatorEntity[KomodoCoordinator], SwitchEntity):
 
     def _find_service(self) -> KomodoService | None:
         """Find the service in the coordinator data."""
-        stack = self.coordinator.data.stacks.get(self._stack_id)
-        if not stack:
-            return None
-        return stack.services.get(self._service_name)
+        return self.coordinator.data.find_service(self._stack_id, self._service_name)
+
+    @property
+    def available(self) -> bool:
+        """Return if the coordinator works and the service still exists."""
+        return super().available and self._find_service() is not None
 
     def _update_attrs(self) -> None:
         """Update entity attributes from coordinator data."""
@@ -155,6 +158,11 @@ class KomodoStackSwitch(CoordinatorEntity[KomodoCoordinator], SwitchEntity):
         """Find the stack in the coordinator data."""
         return self.coordinator.data.stacks.get(self._stack_id)
 
+    @property
+    def available(self) -> bool:
+        """Return if the coordinator works and the stack still exists."""
+        return super().available and self._find_stack() is not None
+
     def _update_attrs(self) -> None:
         """Update entity attributes from coordinator data."""
         stack = self._find_stack()
@@ -208,11 +216,12 @@ def create_switch_entities_for_stacks(
     api: KomodoClient,
     coordinator: KomodoCoordinator,
     entry_id: str,
+    stacks: Iterable[KomodoStack],
 ) -> list[KomodoStackSwitch]:
     """Create a deploy/stop switch for each stack."""
     entities: list[KomodoStackSwitch] = []
 
-    for stack in coordinator.data.stacks.values():
+    for stack in stacks:
         device_info = create_stack_device_info(
             stack, coordinator.server_device_ids, base_url=coordinator.host_url
         )
@@ -234,27 +243,26 @@ def create_switch_entities_for_services(
     api: KomodoClient,
     coordinator: KomodoCoordinator,
     entry_id: str,
+    services: Iterable[tuple[KomodoStack, KomodoService]],
 ) -> list[KomodoServiceSwitch]:
-    """Create switch entities for each service in each stack."""
+    """Create a switch entity for each stack service."""
     entities: list[KomodoServiceSwitch] = []
 
-    for stack in coordinator.data.stacks.values():
+    for stack, service in services:
         device_info = create_stack_device_info(
             stack, coordinator.server_device_ids, base_url=coordinator.host_url
         )
-
-        for service in stack.services.values():
-            entity = KomodoServiceSwitch(
-                coordinator=coordinator,
-                api = api,
-                item_id=f"{entry_id}_{stack.id}_{service.name}",
-                stack_id=stack.id,
-                stack_name=stack.name,
-                service_name=service.name,
-                server_id=stack.server_id,
-                device_info=device_info,
-            )
-            entities.append(entity)
+        entity = KomodoServiceSwitch(
+            coordinator=coordinator,
+            api = api,
+            item_id=f"{entry_id}_{stack.id}_{service.name}",
+            stack_id=stack.id,
+            stack_name=stack.name,
+            service_name=service.name,
+            server_id=stack.server_id,
+            device_info=device_info,
+        )
+        entities.append(entity)
 
     return entities
 
@@ -265,11 +273,11 @@ async def async_setup_entry(
     """Setup switch platform."""
     komodo: KomodoBase = hass.data[DOMAIN][entry.entry_id]
 
-    def create_entities():
+    def create_entities(new: NewResources):
         return create_switch_entities_for_stacks(
-            komodo.api, komodo.coordinator, entry.entry_id
+            komodo.api, komodo.coordinator, entry.entry_id, new.stacks
         ) + create_switch_entities_for_services(
-            komodo.api, komodo.coordinator, entry.entry_id
+            komodo.api, komodo.coordinator, entry.entry_id, new.services
         )
 
     async_add_entities_on_update(

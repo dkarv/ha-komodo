@@ -95,8 +95,8 @@ def _resolve_servers(
                 ),
                 None,
             )
-            # Placeholder servers (see KomodoServer.unknown) have no state.
-            if server is not None and server.state is not None:
+            # A server deleted in Komodo keeps its device, but isn't listed.
+            if server is not None:
                 targets.append((komodo, server.id, server.name))
                 break
         else:

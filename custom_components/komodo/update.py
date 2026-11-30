@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import logging
+from collections.abc import Iterable
 from typing import Any
 from homeassistant.components.update import UpdateEntity, UpdateEntityFeature
 from homeassistant.config_entries import ConfigEntry
@@ -18,6 +19,7 @@ from .const import DOMAIN
 from .base import KomodoBase
 from .coordinator import KomodoCoordinator
 from .data.service import KomodoService
+from .data.stack import KomodoStack
 from .entities import async_add_entities_on_update
 
 _LOGGER = logging.getLogger(__name__)
@@ -51,10 +53,12 @@ class KomodoUpdateEntity(CoordinatorEntity[KomodoCoordinator], UpdateEntity):
 
     def _find_service(self) -> KomodoService | None:
         """Find the service in the coordinator data."""
-        stack = self.coordinator.data.stacks.get(self._stack_id)
-        if not stack:
-            return None
-        return stack.services.get(self._service_name)
+        return self.coordinator.data.find_service(self._stack_id, self._service_name)
+
+    @property
+    def available(self) -> bool:
+        """Return if the coordinator works and the service still exists."""
+        return super().available and self._find_service() is not None
 
     def _update_attrs(self) -> None:
         """Update entity attributes from coordinator data."""
@@ -129,25 +133,24 @@ class KomodoUpdateEntity(CoordinatorEntity[KomodoCoordinator], UpdateEntity):
 def create_update_entities_for_services(
     coordinator: KomodoCoordinator,
     entry_id: str,
+    services: Iterable[tuple[KomodoStack, KomodoService]],
 ) -> list[KomodoUpdateEntity]:
-    """Create update entities for each service in each stack."""
+    """Create an update entity for each stack service."""
     entities: list[KomodoUpdateEntity] = []
 
-    for stack in coordinator.data.stacks.values():
+    for stack, service in services:
         device_info = create_stack_device_info(
             stack, coordinator.server_device_ids, base_url=coordinator.host_url
         )
-
-        for service in stack.services.values():
-            entity = KomodoUpdateEntity(
-                coordinator=coordinator,
-                item_id=f"{entry_id}_{stack.id}_{service.name}",
-                stack_id=stack.id,
-                stack_name=stack.name,
-                service_name=service.name,
-                device_info=device_info,
-            )
-            entities.append(entity)
+        entity = KomodoUpdateEntity(
+            coordinator=coordinator,
+            item_id=f"{entry_id}_{stack.id}_{service.name}",
+            stack_id=stack.id,
+            stack_name=stack.name,
+            service_name=service.name,
+            device_info=device_info,
+        )
+        entities.append(entity)
 
     return entities
 
@@ -162,5 +165,7 @@ async def async_setup_entry(
         entry,
         komodo.coordinator,
         async_add_entities,
-        lambda: create_update_entities_for_services(komodo.coordinator, entry.entry_id),
+        lambda new: create_update_entities_for_services(
+            komodo.coordinator, entry.entry_id, new.services
+        ),
     )

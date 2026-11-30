@@ -103,12 +103,77 @@ def test_unassigned_stack_creates_no_unknown_server():
     assert data.stacks["s1"].server_id is None
 
 
-def test_stack_on_missing_server_creates_unknown_server():
+def test_stack_on_missing_server_creates_no_placeholder():
     data = KomodoData()
     data.add_stacks([_stack_item("s1", [("web", False)], server_id="gone")])
-    server = data.servers["gone"]
-    assert server.name == "Unknown Server gone"
-    assert server.stack_count == 1
+    assert data.servers == {}
+    assert data.stacks["s1"].server_id == "gone"
+
+
+def test_alerts_on_missing_resources_only_count_globally():
+    from komodo_api.types import ResourceTargetServer, ResourceTargetStack
+
+    def alert(target, kind):
+        item = MagicMock(target=target)
+        item.data.type = kind
+        return item
+
+    data = KomodoData()
+    data.add_stacks([_stack_item("s1", [("web", False)], server_id="gone")])
+    data.add_alerts(MagicMock(next_page=None, alerts=[
+        alert(ResourceTargetServer(id="gone"), "ServerUnreachable"),
+        alert(ResourceTargetStack(id="deleted"), "StackStateChange"),
+        alert(ResourceTargetStack(id="s1"), "StackImageUpdateAvailable"),
+    ]))
+    assert data.alert_count == 3
+    assert data.servers == {}
+    assert set(data.stacks) == {"s1"}
+    assert data.stacks["s1"].alerts == ["StackImageUpdateAvailable"]
+
+
+def _server_item(server_id):
+    item = MagicMock(id=server_id)
+    item.name = server_id
+    item.info.stats = None
+    return item
+
+
+def test_kept_collections_are_recounted_and_lose_alerts():
+    previous = KomodoData()
+    previous.add_servers([_server_item("srv1")])
+    previous.add_stacks([_stack_item("s1", [("web", False), ("db", False)], server_id="srv1")])
+    previous.servers["srv1"].alerts.append("ServerCpu")
+    previous.stacks["s1"].alerts.append("StackStateChange")
+
+    # Listing the servers failed, stacks were listed: one stack moved away.
+    data = KomodoData()
+    data.keep_servers(previous)
+    data.add_stacks([_stack_item("s2", [("web", False)], server_id="srv1")])
+    assert data.servers["srv1"] is not previous.servers["srv1"]
+    assert data.servers["srv1"].stack_count == 1
+    assert data.servers["srv1"].service_count == 1
+    assert data.servers["srv1"].alerts == []
+    # The previous refresh's data is left alone.
+    assert previous.servers["srv1"].stack_count == 1
+    assert previous.servers["srv1"].service_count == 2
+    assert previous.servers["srv1"].alerts == ["ServerCpu"]
+
+    # Listing the stacks failed, servers were listed.
+    data = KomodoData()
+    data.add_servers([_server_item("srv1")])
+    data.keep_stacks(previous)
+    assert data.servers["srv1"].stack_count == 1
+    assert data.servers["srv1"].service_count == 2
+    assert set(data.stacks["s1"].services) == {"web", "db"}
+    assert data.stacks["s1"].alerts == []
+    assert previous.stacks["s1"].alerts == ["StackStateChange"]
+
+    # Nothing to keep on the first refresh.
+    data = KomodoData()
+    data.keep_servers(None)
+    data.keep_stacks(None)
+    data.keep("builds", None)
+    assert data.servers == {} and data.stacks == {} and data.builds == {}
 
 
 def test_add_builds_and_sensor():
@@ -139,7 +204,7 @@ def test_add_builds_and_sensor():
     coordinator = MagicMock()
     coordinator.data = data
     coordinator.host_url = "https://komodo.example.com"
-    sensors = create_build_sensors(coordinator, "entry_1")
+    sensors = create_build_sensors(coordinator, "entry_1", data.builds.values())
     assert len(sensors) == 1
     sensor = sensors[0]
     assert isinstance(sensor, KomodoOptionSensor)
@@ -152,9 +217,10 @@ def test_add_builds_and_sensor():
     assert attrs["repo"] == "FaserF/Jarvis"
     assert attrs["last_built_at"] == "2026-11-04T05:00:00+00:00"
 
-    # Build removed from Komodo: sensor reports UNKNOWN instead of failing.
+    # Build removed from Komodo: sensor becomes unavailable instead of failing.
     data.builds.clear()
-    assert sensor._extractor(data) == "UNKNOWN"
+    assert not sensor.available
+    assert sensor._extract() is None
     assert sensor.extra_state_attributes is None
 
 
@@ -209,7 +275,9 @@ def test_add_procedures_and_actions():
     coordinator = MagicMock()
     coordinator.data = data
     coordinator.host_url = "https://komodo.example.com"
-    proc_sensor, act_sensor = create_automation_sensors(coordinator, "entry_1")
+    proc_sensor, act_sensor = create_automation_sensors(
+        coordinator, "entry_1", data.procedures.values(), data.actions.values()
+    )
 
     assert proc_sensor._attr_unique_id == "entry_1_p1_procedure_state"
     assert proc_sensor._attr_entity_registry_enabled_default is False
@@ -229,7 +297,8 @@ def test_add_procedures_and_actions():
         "schedule_error": "bad cron",
     }
 
-    # Procedure removed from Komodo: sensor reports UNKNOWN instead of failing.
+    # Procedure removed from Komodo: sensor becomes unavailable instead of failing.
     data.procedures.clear()
-    assert proc_sensor._extractor(data) == "UNKNOWN"
+    assert not proc_sensor.available
+    assert proc_sensor._extract() is None
     assert proc_sensor.extra_state_attributes is None

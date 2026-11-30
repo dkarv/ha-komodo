@@ -101,49 +101,49 @@ class KomodoCoordinator(DataUpdateCoordinator[KomodoData]):
             _LOGGER.debug("Procedure response: %s", responses[5])
             _LOGGER.debug("Action response: %s", responses[6])
             data = KomodoData()
+            # A failed listing keeps the previous refresh's resources: an
+            # empty collection would make their entities read "unknown" (and
+            # their counts and alerts zero) until the next refresh.
+            previous = self.data
 
             # Servers
             if isinstance(responses[0], Exception):
                 _LOGGER.error("Error fetching servers", exc_info=responses[0])
+                data.keep_servers(previous)
             else:
                 data.add_servers(responses[0])
 
-            # Stacks
-            if isinstance(responses[1], Exception):
-                _LOGGER.error("Error fetching stacks", exc_info=responses[1])
-            else:
+            # Stacks (needs servers set first, to count their stacks)
+            stacks_listed = not isinstance(responses[1], Exception)
+            if stacks_listed:
                 data.add_stacks(responses[1])
+            else:
+                _LOGGER.error("Error fetching stacks", exc_info=responses[1])
+                data.keep_stacks(previous)
 
-            # Alerts
+            # Alerts (needs servers and stacks set first)
             if isinstance(responses[2], Exception):
                 _LOGGER.error("Error fetching alerts", exc_info=responses[2])
             else:
                 # TODO we currently only fetch the first page of alerts
                 data.add_alerts(responses[2])
 
-            # Stack services (needs stacks added first)
+            # Stack services (needs listed stacks; kept ones keep their state)
             if isinstance(responses[3], Exception):
                 _LOGGER.error("Error fetching stack services", exc_info=responses[3])
-            else:
+            elif stacks_listed:
                 data.add_stack_services(responses[3])
 
-            # Builds
-            if isinstance(responses[4], Exception):
-                _LOGGER.error("Error fetching builds", exc_info=responses[4])
-            else:
-                data.add_builds(responses[4])
-
-            # Procedures
-            if isinstance(responses[5], Exception):
-                _LOGGER.error("Error fetching procedures", exc_info=responses[5])
-            else:
-                data.add_procedures(responses[5])
-
-            # Actions
-            if isinstance(responses[6], Exception):
-                _LOGGER.error("Error fetching actions", exc_info=responses[6])
-            else:
-                data.add_actions(responses[6])
+            for index, collection, add in (
+                (4, "builds", data.add_builds),
+                (5, "procedures", data.add_procedures),
+                (6, "actions", data.add_actions),
+            ):
+                if isinstance(responses[index], Exception):
+                    _LOGGER.error("Error fetching %s", collection, exc_info=responses[index])
+                    data.keep(collection, previous)
+                else:
+                    add(responses[index])
 
         self._compute_update_info(data)
         return data
