@@ -1,7 +1,8 @@
+from collections.abc import Iterable
 from enum import Enum
 
 from ..coordinator import KomodoCoordinator
-from ..data.automation import KomodoAutomation
+from ..data.automation import KomodoAction, KomodoAutomation, KomodoProcedure
 from ..data.komodo_data import KomodoData
 from ..utils import create_action_device_info, create_procedure_device_info
 from .common import KomodoOptionSensor, KomodoSensor
@@ -26,6 +27,7 @@ def _attributes(item: KomodoAutomation) -> dict:
 def _state_sensors(
     coordinator: KomodoCoordinator,
     entry_id: str,
+    items: Iterable[KomodoAutomation],
     collection: str,
     key: str,
     states: type[Enum],
@@ -33,15 +35,16 @@ def _state_sensors(
 ) -> list[KomodoSensor]:
     """Create a disabled-by-default state sensor for each item of a collection."""
     sensors: list[KomodoSensor] = []
-    for item in getattr(coordinator.data, collection).values():
+    for item in items:
+
+        def resource(data: KomodoData, iid=item.id) -> KomodoAutomation | None:
+            return getattr(data, collection).get(iid)
 
         def state(data: KomodoData, iid=item.id) -> str:
-            found = getattr(data, collection).get(iid)
-            return found.state.name if found else states.UNKNOWN.name
+            return getattr(data, collection)[iid].state.name
 
-        def attributes(data: KomodoData, iid=item.id) -> dict | None:
-            found = getattr(data, collection).get(iid)
-            return _attributes(found) if found else None
+        def attributes(data: KomodoData, iid=item.id) -> dict:
+            return _attributes(getattr(data, collection)[iid])
 
         sensors.append(
             KomodoOptionSensor(
@@ -53,6 +56,7 @@ def _state_sensors(
                 options=[s.name for s in states],
                 enabled_default=False,
                 attributes_extractor=attributes,
+                resource=resource,
             )
         )
     return sensors
@@ -61,11 +65,14 @@ def _state_sensors(
 def create_automation_sensors(
     coordinator: KomodoCoordinator,
     entry_id: str,
+    procedures: Iterable[KomodoProcedure],
+    actions: Iterable[KomodoAction],
 ) -> list[KomodoSensor]:
     """Create state sensors for Komodo procedures and actions."""
     return _state_sensors(
         coordinator,
         entry_id,
+        procedures,
         "procedures",
         "procedure_state",
         ProcedureState,
@@ -73,6 +80,7 @@ def create_automation_sensors(
     ) + _state_sensors(
         coordinator,
         entry_id,
+        actions,
         "actions",
         "action_state",
         ActionState,

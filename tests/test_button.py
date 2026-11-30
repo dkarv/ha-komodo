@@ -40,7 +40,9 @@ def test_build_run_button(monkeypatch, mock_komodo_api):
     build = _resource("b1", "jarvis-hub", version="1.2.3", built_hash=None)
     coordinator = _coordinator(builds={"b1": build})
 
-    [btn] = button.create_build_buttons(coordinator, mock_komodo_api, "entry")
+    [btn] = button.create_build_buttons(
+        coordinator, mock_komodo_api, "entry", coordinator.data.builds.values()
+    )
     assert btn._attr_entity_registry_enabled_default is False
     assert btn._attr_unique_id == "entry_b1_run_button"
     assert btn._attr_name == "Run jarvis-hub build"
@@ -62,7 +64,9 @@ def test_stack_deploy_button(monkeypatch, mock_komodo_api):
     stack = _resource("s1", "web", server_id=None, deployed_hash=None, branch=None)
     coordinator = _coordinator(stacks={"s1": stack})
 
-    [btn] = button.create_deploy_buttons_for_stacks(coordinator, mock_komodo_api, "entry")
+    [btn] = button.create_deploy_buttons_for_stacks(
+        coordinator, mock_komodo_api, "entry", coordinator.data.stacks.values()
+    )
     assert btn._attr_entity_registry_enabled_default is True
     assert btn._attr_unique_id == "entry_s1_deploy_button"
     assert btn._attr_name == "Deploy web stack"
@@ -81,7 +85,9 @@ def test_procedure_run_button(monkeypatch, mock_komodo_api):
     procedure = _resource("p1", "backup")
     coordinator = _coordinator(procedures={"p1": procedure})
 
-    [btn] = button.create_procedure_buttons(coordinator, mock_komodo_api, "entry")
+    [btn] = button.create_procedure_buttons(
+        coordinator, mock_komodo_api, "entry", coordinator.data.procedures.values()
+    )
     # Unique id from before procedures moved to the coordinator must not change.
     assert btn._attr_unique_id == "entry_button_p1"
     assert btn._attr_entity_registry_enabled_default is True
@@ -103,7 +109,9 @@ def test_action_run_button(monkeypatch, mock_komodo_api):
     action = _resource("a1", "daily_backup")
     coordinator = _coordinator(actions={"a1": action})
 
-    [btn] = button.create_action_buttons(coordinator, mock_komodo_api, "entry")
+    [btn] = button.create_action_buttons(
+        coordinator, mock_komodo_api, "entry", coordinator.data.actions.values()
+    )
     assert btn._attr_unique_id == "entry_a1_run_button"
     assert btn._attr_entity_registry_enabled_default is False
     assert btn._attr_name == "Run daily_backup action"

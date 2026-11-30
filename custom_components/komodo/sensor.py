@@ -14,6 +14,7 @@ from .sensors.stack import create_stack_sensors
 
 from .const import DOMAIN, enabled_container_categories
 from .base import KomodoBase
+from .entities import NewResources, async_add_entities_on_update
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -26,17 +27,26 @@ async def async_setup_entry(
     """Set up Komodo sensors from config entry."""
     komodo: KomodoBase = hass.data[DOMAIN][entry.entry_id]
 
-    entities = (
-        create_server_sensors(komodo.coordinator, entry.entry_id)
-        + create_stack_sensors(komodo.coordinator, entry.entry_id)
-        + create_alert_sensors(komodo.coordinator, entry.entry_id)
-        + create_build_sensors(komodo.coordinator, entry.entry_id)
-        + create_automation_sensors(komodo.coordinator, entry.entry_id)
-        + create_container_sensors(
-            komodo.coordinator,
-            entry.entry_id,
-            enabled_container_categories(entry.options),
-        )
-    )
+    # The global alert sensors don't belong to a resource.
+    async_add_entities(create_alert_sensors(komodo.coordinator, entry.entry_id))
 
-    async_add_entities(entities)
+    def create_entities(new: NewResources):
+        coordinator = komodo.coordinator
+        return (
+            create_server_sensors(coordinator, entry.entry_id, new.servers)
+            + create_stack_sensors(coordinator, entry.entry_id, new.stacks)
+            + create_build_sensors(coordinator, entry.entry_id, new.builds)
+            + create_automation_sensors(
+                coordinator, entry.entry_id, new.procedures, new.actions
+            )
+            + create_container_sensors(
+                coordinator,
+                entry.entry_id,
+                enabled_container_categories(entry.options),
+                new.services,
+            )
+        )
+
+    async_add_entities_on_update(
+        entry, komodo.coordinator, async_add_entities, create_entities
+    )

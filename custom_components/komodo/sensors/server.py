@@ -1,3 +1,5 @@
+from collections.abc import Iterable
+
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 from homeassistant.const import PERCENTAGE, UnitOfInformation
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -6,17 +8,19 @@ from komodo_api.types import ServerState
 from ..const import DOMAIN
 from ..utils import resource_url
 from ..coordinator import KomodoCoordinator
+from ..data.server import KomodoServer
 from .common import KomodoOptionSensor, KomodoSensor
 
 
 def create_server_sensors(
     coordinator: KomodoCoordinator,
     entry_id: str,
+    servers: Iterable[KomodoServer],
 ) -> list[KomodoSensor]:
     """Return a list of sensors, one device per server."""
     sensors: list[KomodoSensor] = []
     base_url = coordinator.host_url
-    for server in coordinator.data.servers.values():
+    for server in servers:
         config_url = resource_url(base_url, "servers", server.id)
         device_info = DeviceInfo(
             identifiers={(DOMAIN, server.id)},
@@ -29,15 +33,18 @@ def create_server_sensors(
 
         item_id = f"{entry_id}_{server.id}"
 
+        def resource(data, sid=server.id):
+            return data.servers.get(sid)
+
         def extractor(data, sid=server.id):
-            srv = data.get_server(sid)
+            srv = data.servers[sid]
             state = srv.state
             if state is None:
                 return None
             return state.name
 
         def joiner(data, sid=server.id):
-            srv = data.get_server(sid)
+            srv = data.servers[sid]
             if srv.alerts:
                 return ", ".join(srv.alerts)
             return ""
@@ -49,6 +56,7 @@ def create_server_sensors(
                 extractor=extractor,
                 key="server_state",
                 device_info=device_info,
+                resource=resource,
                 options=[state.name for state in ServerState],
             )
         )
@@ -59,6 +67,7 @@ def create_server_sensors(
                 extractor=joiner,
                 key="alert_list",
                 device_info=device_info,
+                resource=resource,
             )
         )
 
@@ -72,6 +81,7 @@ def create_server_sensors(
                 extractor=stack_counter,
                 key="stack_count",
                 device_info=device_info,
+                resource=resource,
             )
         )
 
@@ -85,11 +95,12 @@ def create_server_sensors(
                 extractor=service_counter,
                 key="service_count",
                 device_info=device_info,
+                resource=resource,
             )
         )
 
         def cpu_usage(data, sid=server.id):
-            return data.get_server(sid).cpu_percent
+            return data.servers[sid].cpu_percent
 
         sensors.append(
             KomodoSensor(
@@ -98,6 +109,7 @@ def create_server_sensors(
                 extractor=cpu_usage,
                 key="cpu_usage",
                 device_info=device_info,
+                resource=resource,
                 native_unit_of_measurement=PERCENTAGE,
                 state_class=SensorStateClass.MEASUREMENT,
                 suggested_display_precision=1,
@@ -105,7 +117,7 @@ def create_server_sensors(
         )
 
         def memory_usage(data, sid=server.id):
-            return data.get_server(sid).memory_percent
+            return data.servers[sid].memory_percent
 
         sensors.append(
             KomodoSensor(
@@ -114,6 +126,7 @@ def create_server_sensors(
                 extractor=memory_usage,
                 key="memory_usage",
                 device_info=device_info,
+                resource=resource,
                 native_unit_of_measurement=PERCENTAGE,
                 state_class=SensorStateClass.MEASUREMENT,
                 suggested_display_precision=1,
@@ -121,7 +134,7 @@ def create_server_sensors(
         )
 
         def disk_usage(data, sid=server.id):
-            return data.get_server(sid).disk_percent
+            return data.servers[sid].disk_percent
 
         sensors.append(
             KomodoSensor(
@@ -130,6 +143,7 @@ def create_server_sensors(
                 extractor=disk_usage,
                 key="disk_usage",
                 device_info=device_info,
+                resource=resource,
                 native_unit_of_measurement=PERCENTAGE,
                 state_class=SensorStateClass.MEASUREMENT,
                 suggested_display_precision=1,
@@ -137,7 +151,7 @@ def create_server_sensors(
         )
 
         def memory_total(data, sid=server.id):
-            return data.get_server(sid).memory_total_gb
+            return data.servers[sid].memory_total_gb
 
         sensors.append(
             KomodoSensor(
@@ -146,6 +160,7 @@ def create_server_sensors(
                 extractor=memory_total,
                 key="memory_total",
                 device_info=device_info,
+                resource=resource,
                 native_unit_of_measurement=UnitOfInformation.GIGABYTES,
                 device_class=SensorDeviceClass.DATA_SIZE,
                 state_class=SensorStateClass.MEASUREMENT,
@@ -154,7 +169,7 @@ def create_server_sensors(
         )
 
         def memory_available(data, sid=server.id):
-            return data.get_server(sid).memory_available_gb
+            return data.servers[sid].memory_available_gb
 
         sensors.append(
             KomodoSensor(
@@ -163,6 +178,7 @@ def create_server_sensors(
                 extractor=memory_available,
                 key="memory_free",
                 device_info=device_info,
+                resource=resource,
                 native_unit_of_measurement=UnitOfInformation.GIGABYTES,
                 device_class=SensorDeviceClass.DATA_SIZE,
                 state_class=SensorStateClass.MEASUREMENT,
@@ -171,7 +187,7 @@ def create_server_sensors(
         )
 
         def disk_total(data, sid=server.id):
-            return data.get_server(sid).disk_total_gb
+            return data.servers[sid].disk_total_gb
 
         sensors.append(
             KomodoSensor(
@@ -180,6 +196,7 @@ def create_server_sensors(
                 extractor=disk_total,
                 key="disk_total",
                 device_info=device_info,
+                resource=resource,
                 native_unit_of_measurement=UnitOfInformation.GIGABYTES,
                 device_class=SensorDeviceClass.DATA_SIZE,
                 state_class=SensorStateClass.MEASUREMENT,
@@ -188,7 +205,7 @@ def create_server_sensors(
         )
 
         def disk_free(data, sid=server.id):
-            return data.get_server(sid).disk_free_gb
+            return data.servers[sid].disk_free_gb
 
         sensors.append(
             KomodoSensor(
@@ -197,6 +214,7 @@ def create_server_sensors(
                 extractor=disk_free,
                 key="disk_free",
                 device_info=device_info,
+                resource=resource,
                 native_unit_of_measurement=UnitOfInformation.GIGABYTES,
                 device_class=SensorDeviceClass.DATA_SIZE,
                 state_class=SensorStateClass.MEASUREMENT,
@@ -205,7 +223,7 @@ def create_server_sensors(
         )
 
         def load_1m(data, sid=server.id):
-            return data.get_server(sid).load_average_1m
+            return data.servers[sid].load_average_1m
 
         sensors.append(
             KomodoSensor(
@@ -214,6 +232,7 @@ def create_server_sensors(
                 extractor=load_1m,
                 key="load_1m",
                 device_info=device_info,
+                resource=resource,
                 state_class=SensorStateClass.MEASUREMENT,
                 suggested_display_precision=2,
             )
