@@ -2,11 +2,19 @@ import asyncio
 from unittest.mock import MagicMock, patch
 
 from homeassistant.components.update import UpdateEntityFeature
+from komodo_api.types import (
+    ContainerListItem,
+    ContainerStateStatusEnum,
+    StackService,
+    StackServiceState,
+    StackServiceWithUpdate,
+)
 from releaseprobe import InvalidImageReferenceError, ReleaseInfo, UnknownVersionError, UpdateCheck
 from releaseprobe.changelog import ReleaseNote
 
 from custom_components.komodo import coordinator as coordinator_module
 from custom_components.komodo.coordinator import KomodoCoordinator
+from custom_components.komodo.data.komodo_data import KomodoData
 from custom_components.komodo.data.service import (
     FAILURE_RETRY_BASE,
     UPDATE_INFO_TTL,
@@ -109,6 +117,50 @@ def test_apply_failure_backs_off():
 
     retry.apply_release_info(_check())
     assert retry.failures == 0
+
+
+def _probed_info():
+    info = KomodoUpdateInfo(0)
+    info.apply_release_info(
+        _check(release_notes=[ReleaseNote(version="1.1.0", name="v1.1.0", body="notes", url="u")])
+    )
+    return info
+
+
+def test_reprobe_shows_previous_result_until_the_probe_lands():
+    previous = _probed_info()
+    previous.failures = 2
+    info = previous.reprobe(UPDATE_INFO_TTL)
+
+    assert (info.current_version, info.new_version) == ("1.0.0", "1.1.0")
+    assert info.release_summary == "v1.1.0"
+    assert info.release_notes == previous.release_notes
+    assert info.failures == 2
+    assert info.info_updated_at == UPDATE_INFO_TTL
+    assert info is not previous
+
+    # The previous probe's version beats the raw (maybe base image) label.
+    info.apply_labels({"org.opencontainers.image.version": "24.04"})
+    assert info.current_version == "1.0.0"
+
+
+def test_reprobe_result_replaces_the_previous_one_entirely():
+    info = _probed_info().reprobe(0)
+    # A rebuild of the installed version: no new version, no notes.
+    info.apply_release_info(_check(current_version="1.1.0", latest_version=None))
+
+    assert (info.current_version, info.new_version) == ("1.1.0", "update available")
+    assert info.release_notes is None
+    assert info.release_summary == "New image build, no new version or release notes"
+    assert not info.showing_previous
+
+
+def test_reprobe_failure_keeps_previous_versions():
+    info = _probed_info().reprobe(0)
+    info.apply_failure({}, "HTTP 429")
+
+    assert (info.current_version, info.new_version) == ("1.0.0", "1.1.0")
+    assert "HTTP 429" in info.release_summary
 
 
 def _coordinator():
@@ -237,3 +289,61 @@ def test_install_refreshes_even_if_recheck_fails():
         asyncio.run(entity.async_install(None, False))
 
     assert [name for name, _ in calls] == ["deploy", "check", "refresh"]
+
+
+def _stacks_with_container(container_id, image="ghcr.io/org/app:latest"):
+    item = MagicMock(id="s1")
+    item.name = "s1"
+    item.info.server_id = "srv1"
+    item.info.services = [
+        StackServiceWithUpdate(service="app", image=image, update_available=True)
+    ]
+    data = KomodoData()
+    data.add_stacks([item])
+    data.add_stack_services([
+        StackService(
+            stack_id="s1",
+            service="app",
+            image=image,
+            container=ContainerListItem(
+                name="s1-app-1",
+                id=container_id,
+                image=image,
+                state=ContainerStateStatusEnum.RUNNING,
+            ),
+            state=StackServiceState.RUNNING,
+        )
+    ])
+    return data
+
+
+def _compute(previous_info, data, now):
+    coordinator = _coordinator()
+    previous = _stacks_with_container("c1")
+    previous.stacks["s1"].services["app"].update_info = previous_info
+    coordinator._last_listed_stacks = previous.stacks
+    coordinator._schedule_release_probe = MagicMock()
+    with patch.object(coordinator_module.time, "time", return_value=now):
+        coordinator._compute_update_info(data)
+    coordinator._schedule_release_probe.assert_called_once()
+    return data.stacks["s1"].services["app"].update_info
+
+
+def test_expired_info_of_same_container_keeps_versions_while_reprobing():
+    info = _compute(_probed_info(), _stacks_with_container("c1"), UPDATE_INFO_TTL)
+
+    assert info.info_updated_at == UPDATE_INFO_TTL
+    assert (info.current_version, info.new_version) == ("1.0.0", "1.1.0")
+
+
+def test_expired_info_of_new_container_starts_over():
+    # E.g. redeployed: what's installed may have changed.
+    info = _compute(_probed_info(), _stacks_with_container("c2"), UPDATE_INFO_TTL)
+    assert (info.current_version, info.new_version) == ("0", "update available")
+
+    info = _compute(
+        _probed_info(),
+        _stacks_with_container("c1", image="ghcr.io/org/app:2"),
+        UPDATE_INFO_TTL,
+    )
+    assert (info.current_version, info.new_version) == ("0", "update available")
