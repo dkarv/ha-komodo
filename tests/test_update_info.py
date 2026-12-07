@@ -119,8 +119,8 @@ def test_apply_failure_backs_off():
     assert retry.failures == 0
 
 
-def _probed_info():
-    info = KomodoUpdateInfo(0)
+def _probed_info(container=("c1", "ghcr.io/org/app:latest")):
+    info = KomodoUpdateInfo(0, container=container)
     info.apply_release_info(
         _check(release_notes=[ReleaseNote(version="1.1.0", name="v1.1.0", body="notes", url="u")])
     )
@@ -152,7 +152,18 @@ def test_reprobe_result_replaces_the_previous_one_entirely():
     assert (info.current_version, info.new_version) == ("1.1.0", "update available")
     assert info.release_notes is None
     assert info.release_summary == "New image build, no new version or release notes"
-    assert not info.showing_previous
+    assert info.version_resolved
+
+
+def test_reprobe_of_unresolved_info_still_takes_the_label():
+    # The first probe failed: there's no resolved version to keep showing.
+    previous = KomodoUpdateInfo(0, container=("c1", "ghcr.io/org/app:latest"))
+    previous.apply_labels({})
+    previous.apply_failure({}, "HTTP 429")
+    info = previous.reprobe(UPDATE_INFO_TTL)
+
+    info.apply_labels({"org.opencontainers.image.version": "1.0.0"})
+    assert info.current_version == "1.0.0"
 
 
 def test_reprobe_failure_keeps_previous_versions():
@@ -347,3 +358,24 @@ def test_expired_info_of_new_container_starts_over():
         UPDATE_INFO_TTL,
     )
     assert (info.current_version, info.new_version) == ("0", "update available")
+
+
+def test_info_carried_onto_replacement_container_starts_over_at_expiry():
+    # c1's info is still fresh when c2 replaces it, so c2's record carries it.
+    coordinator = _coordinator()
+    coordinator._schedule_release_probe = MagicMock()
+    previous = _stacks_with_container("c1")
+    previous.stacks["s1"].services["app"].update_info = _probed_info()
+    coordinator._last_listed_stacks = previous.stacks
+    replaced = _stacks_with_container("c2")
+    with patch.object(coordinator_module.time, "time", return_value=1):
+        coordinator._compute_update_info(replaced)
+    coordinator._schedule_release_probe.assert_not_called()
+
+    # At expiry c2 is compared with c2 in the listings, but the info is c1's.
+    data = _stacks_with_container("c2")
+    with patch.object(coordinator_module.time, "time", return_value=UPDATE_INFO_TTL):
+        coordinator._compute_update_info(data)
+    info = data.stacks["s1"].services["app"].update_info
+    assert (info.current_version, info.new_version) == ("0", "update available")
+    assert info.container == ("c2", "ghcr.io/org/app:latest")

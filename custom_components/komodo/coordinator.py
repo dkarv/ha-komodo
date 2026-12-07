@@ -147,18 +147,20 @@ class KomodoCoordinator(DataUpdateCoordinator[KomodoData]):
                 if previous_update_info and previous_update_info.is_fresh(now):
                     service.update_info = previous_update_info
                 elif service.has_container:
-                    if (
-                        previous_update_info
-                        and previous_service is not None
-                        and previous_service.container_id == service.container_id
-                        and previous_service.image == service.image
+                    if previous_update_info and previous_update_info.probed_for(
+                        service.container_id, service.image
                     ):
-                        # The same container as at the last probe: keep its
-                        # versions on show while it's probed again.
+                        # The same container the result was probed for: keep
+                        # its versions on show while it's probed again. (The
+                        # info may have been carried onto a replacement
+                        # container while fresh, so compare with its own
+                        # identity, not the previous listing's.)
                         update_info = previous_update_info.reprobe(now)
                     else:
                         update_info = KomodoUpdateInfo(
-                            now, previous_update_info.failures if previous_update_info else 0
+                            now,
+                            previous_update_info.failures if previous_update_info else 0,
+                            (service.container_id, service.image),
                         )
                     service.update_info = update_info
                     self._schedule_release_probe(update_info, stack, service, tags_cache)
