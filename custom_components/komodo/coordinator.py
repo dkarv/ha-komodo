@@ -147,9 +147,21 @@ class KomodoCoordinator(DataUpdateCoordinator[KomodoData]):
                 if previous_update_info and previous_update_info.is_fresh(now):
                     service.update_info = previous_update_info
                 elif service.has_container:
-                    update_info = KomodoUpdateInfo(
-                        now, previous_update_info.failures if previous_update_info else 0
-                    )
+                    if previous_update_info and previous_update_info.probed_for(
+                        service.container_id, service.image
+                    ):
+                        # The same container the result was probed for: keep
+                        # its versions on show while it's probed again. (The
+                        # info may have been carried onto a replacement
+                        # container while fresh, so compare with its own
+                        # identity, not the previous listing's.)
+                        update_info = previous_update_info.reprobe(now)
+                    else:
+                        update_info = KomodoUpdateInfo(
+                            now,
+                            previous_update_info.failures if previous_update_info else 0,
+                            (service.container_id, service.image),
+                        )
                     service.update_info = update_info
                     self._schedule_release_probe(update_info, stack, service, tags_cache)
                 else:
@@ -175,7 +187,8 @@ class KomodoCoordinator(DataUpdateCoordinator[KomodoData]):
         or rate-limited. Running it as a background task keeps it off the
         coordinator's update cycle - and, on the first update, off config
         entry setup - so a slow/unreachable registry can't cause a setup
-        timeout. update_info starts with placeholder values and is mutated
+        timeout. update_info starts with placeholder values (or, when the same
+        container is probed again, the previous probe's result) and is mutated
         in place once the probe completes; _compute_update_info carries the
         same object forward across refreshes (see its cache check), so the
         update is picked up regardless of which refresh is current by the

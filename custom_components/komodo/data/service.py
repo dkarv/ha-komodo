@@ -46,16 +46,51 @@ class KomodoUpdateInfo:
     release_url: str | None
     release_notes: str | None
 
-    def __init__(self, updated_at: float, failures: int = 0):
-        self.current_version = "0"
-        self.new_version = "update available"
+    def __init__(
+        self,
+        updated_at: float,
+        failures: int = 0,
+        container: tuple[str | None, str] | None = None,
+    ):
         self.info_updated_at = updated_at
         self.refresh_after = UPDATE_INFO_TTL
         # Consecutive transient failures of earlier probes, for the backoff.
         self.failures = failures
+        # The (container id, image) this info was probed for, so a result is
+        # only carried into a reprobe of that same container.
+        self.container = container
+        # True once a probe has resolved current_version: from then on it
+        # beats the raw label (see reprobe and apply_labels).
+        self.version_resolved = False
+        self._clear_result()
+
+    def _clear_result(self) -> None:
+        """Show placeholders until a probe result is applied."""
+        self.current_version = "0"
+        self.new_version = "update available"
         self.release_summary = None
         self.release_url = None
         self.release_notes = None
+
+    def reprobe(self, updated_at: float) -> "KomodoUpdateInfo":
+        """New info for probing the same container again once this one expired.
+
+        It shows this info's result until the new probe's result is applied,
+        so the entity doesn't fall back to the placeholders (and the label
+        version) for as long as the probe takes, every UPDATE_INFO_TTL.
+        """
+        info = KomodoUpdateInfo(updated_at, self.failures, self.container)
+        info.version_resolved = self.version_resolved
+        info.current_version = self.current_version
+        info.new_version = self.new_version
+        info.release_summary = self.release_summary
+        info.release_url = self.release_url
+        info.release_notes = self.release_notes
+        return info
+
+    def probed_for(self, container_id: str | None, image: str) -> bool:
+        """True when this info was probed for this container and image."""
+        return self.container is not None and self.container == (container_id, image)
 
     def is_fresh(self, now: float) -> bool:
         """True while this info may be reused instead of probing again."""
@@ -63,10 +98,15 @@ class KomodoUpdateInfo:
 
     def apply_labels(self, labels: dict[str, str]) -> None:
         """Show the container's labeled version until the probe has checked it."""
+        if self.version_resolved:
+            # A probe's resolved version is better than the raw label.
+            return
         self.current_version = labels.get("org.opencontainers.image.version", "0")
 
     def apply_release_info(self, check: UpdateCheck) -> None:
         """Apply the result of a releaseprobe update check."""
+        self._clear_result()
+        self.version_resolved = True
         self.failures = 0
         # The version releaseprobe actually compared, not the raw label
         # (which may be the base image's, e.g. `24.04`, or a branch name).
@@ -101,6 +141,8 @@ class KomodoUpdateInfo:
         self._apply_unknown(installed, str(err), probe_labels(labels).release_notes_url())
 
     def _apply_unknown(self, installed: str, reason: str, release_url: str | None) -> None:
+        self._clear_result()
+        self.version_resolved = True
         self.failures = 0
         self.current_version = installed
         self.release_summary = f"Couldn't determine the installed version ({reason})"
